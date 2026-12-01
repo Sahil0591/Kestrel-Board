@@ -1,13 +1,9 @@
 //! Kestrel chess engine library.
 
-pub const ENGINE_NAME: &str = "Kestrel";
+pub mod board;
+pub mod eval;
+pub mod movegen;
+pub mod search;
+pub mod uci;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn engine_name() {
-        assert_eq!(ENGINE_NAME, "Kestrel");
-    }
-}
+pub use uci::ENGINE_NAME;

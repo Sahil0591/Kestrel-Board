@@ -13,3 +13,7 @@ name = "kestrel"
 path = "src/main.rs"
 
 [dependencies]
+
+[[test]]
+name = "contract"
+path = "tests/contract/main.rs"
