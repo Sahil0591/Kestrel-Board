@@ -3,3 +3,4 @@ public/pieces
 node_modules
 coverage
 package-lock.json
+public/engine

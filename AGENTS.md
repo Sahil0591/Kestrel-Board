@@ -14,7 +14,7 @@ These rules apply to every change in this repository, whether made by a person o
 |---|---|
 | Enable git hooks (once per clone) | `bash scripts/setup-hooks.sh` |
 | Run every check and test suite | `bash scripts/check-all.sh` |
-| Web dev server | `cd web && npm run dev` |
+| Web dev server | `cd web && npm run dev` (copies Stockfish into `web/public/engine/` first) |
 | Web checks | `cd web && npm run lint && npm run typecheck && npm test && npm run build` |
 | Engine checks | `cd engine && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | Training checks | `cd training && pip install -e ".[dev]" && pytest` |

@@ -1,0 +1,62 @@
+// The board: chessground in view-only mode, white at the bottom. The last-move
+// highlight uses opaque colours, so instead of chessground's translucent
+// `last-move` overlay each highlighted square gets a class saying whether it
+// is a light or a dark square, and the CSS paints the matching colour.
+
+import { Chessground } from 'chessground';
+import type { Api } from 'chessground/api';
+import type { Key } from 'chessground/types';
+
+/** True for dark squares (a1 is dark). */
+export function isDarkSquare(key: string): boolean {
+  const file = key.charCodeAt(0) - 97;
+  const rank = Number.parseInt(key.slice(1), 10);
+  return (file + rank) % 2 === 1;
+}
+
+/** Squares of a UCI move (`e2e4`, `e7e8q`), or [] when it is not one. */
+export function lastMoveSquares(uciMove: string | undefined): Key[] {
+  if (!uciMove) return [];
+  const m = /^([a-h][1-8])([a-h][1-8])/.exec(uciMove);
+  return m ? [m[1] as Key, m[2] as Key] : [];
+}
+
+/** Chessground `highlight.custom` classes for the last move. */
+export function lastMoveClasses(uciMove: string | undefined): Map<Key, string> {
+  const out = new Map<Key, string>();
+  for (const key of lastMoveSquares(uciMove)) {
+    out.set(key, `kb-last ${isDarkSquare(key) ? 'kb-last--dark' : 'kb-last--light'}`);
+  }
+  return out;
+}
+
+export class Board {
+  readonly el: HTMLElement;
+  private readonly cg: Api;
+  private readonly observer: ResizeObserver | null = null;
+
+  constructor() {
+    this.el = document.createElement('div');
+    this.el.className = 'board';
+    this.cg = Chessground(this.el, {
+      orientation: 'white',
+      viewOnly: true,
+      coordinates: false,
+      animation: { enabled: true, duration: 150 },
+      highlight: { lastMove: false, check: false },
+      drawable: { enabled: false, visible: false },
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => this.cg.redrawAll());
+      this.observer.observe(this.el);
+    }
+  }
+
+  set(fen: string, lastMove: string | undefined): void {
+    this.cg.set({
+      fen,
+      lastMove: undefined,
+      highlight: { lastMove: false, custom: lastMoveClasses(lastMove) },
+    });
+  }
+}

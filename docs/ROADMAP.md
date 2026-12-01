@@ -36,12 +36,13 @@ gantt
 
 ## v1: Live mode on Stockfish
 
-- [ ] Vite + TypeScript project, chessground board
-- [ ] Stockfish WASM in a Web Worker, UCI adapter
-- [ ] Eval bar with win% curve, sign flip for Black
-- [ ] Lichess broadcast stream → board updates
-- [ ] Clocks display
-- [ ] Handle Lichess rate limits and dropped streams (retry with backoff)
+- [x] Vite + TypeScript project, chessground board
+- [x] Stockfish WASM in a Web Worker, UCI adapter
+- [x] Eval bar with win% curve, sign flip for Black
+- [x] Lichess broadcast stream → board updates
+- [x] Clocks display
+- [x] Handle Lichess rate limits and dropped streams (retry with backoff)
+- [x] Magazine design: light, dark and winning colour modes
 - [ ] Deploy to Vercel, link in README
 
 ## v2: Kestrel engine, training mode and review

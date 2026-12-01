@@ -84,6 +84,20 @@ export class BroadcastClient {
     return [...rounds.filter((r) => r.ongoing), ...rounds.filter((r) => !r.ongoing)];
   }
 
+  /**
+   * Latest rounds of recently finished broadcasts (page 1 of `past` in
+   * /api/broadcast/top), newest first. A fallback for when nothing is live.
+   */
+  async listPastRounds(): Promise<BroadcastRound[]> {
+    const res = await this.get('/api/broadcast/top');
+    const body = (await res.json()) as { past?: { currentPageResults?: unknown } };
+    const list = body.past?.currentPageResults;
+    const entries = Array.isArray(list) ? (list as TopEntry[]) : [];
+    return entries
+      .map((entry) => (entry && typeof entry === 'object' ? toRound(entry) : null))
+      .filter((r): r is BroadcastRound => r !== null);
+  }
+
   /** Every game of a round as it stands now. */
   async fetchRoundGames(roundId: string): Promise<BroadcastGame[]> {
     const res = await this.get(`/api/broadcast/round/${encodeURIComponent(roundId)}.pgn`);

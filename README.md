@@ -2,7 +2,7 @@
 
 **Kestrel Board** is a chess engine written in Rust with a self-trained NNUE evaluation, plus a browser app for playing, learning and following official games live, all running client-side, with no backend.
 
-> **Status:** v1 in progress (tooling and CI in place) · **Current milestone:** v1 (live mode on Stockfish)
+> **Status:** v1 built (live mode on Stockfish), awaiting first deploy · **Current milestone:** v1 (live mode on Stockfish)
 
 ## Names
 
@@ -52,7 +52,8 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 |---|---|
 | Engine | Rust (native for testing, WASM for the web) |
 | Training | Python, PyTorch / bullet, CUDA |
-| Web app | TypeScript, Vite, chessground |
+| Web app | TypeScript (strict), Vite, Vitest, chessground, chessops |
+| Analysis engine (v1) | Stockfish 19 lite, single-threaded WASM in a Web Worker |
 | Live data | Lichess broadcast API |
 | Hosting | Vercel (static) |
 
@@ -76,6 +77,17 @@ bash scripts/setup-hooks.sh   # once per clone: enable the git hooks
 bash scripts/check-all.sh     # every check and test suite (same as CI)
 ```
 
+Run the web app locally (copies the Stockfish worker into `web/public/engine/` first):
+
+```bash
+cd web
+npm ci
+npm run dev       # http://localhost:5173, follows a live Lichess broadcast
+npm run build     # static site in web/dist, ready for Vercel
+```
+
+Deploying: create a Vercel project with root directory `web`; `web/vercel.json` sets the build command and output directory. No environment variables or headers beyond those are needed.
+
 Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 
 ## Documentation
@@ -83,6 +95,13 @@ Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 - [Architecture](docs/ARCHITECTURE.md): components, data flow, engine internals
 - [ML pipeline](docs/ML_PIPELINE.md): datasets, NNUE, win/draw/loss model
 - [Roadmap](docs/ROADMAP.md): versions, milestones, checklists
+- [Design](docs/DESIGN.md): the "Magazine" UI spec, themes and colour modes
+
+## Credits
+
+- Chessnut pieces by Alexis Luengas (Apache 2.0), unmodified, see `web/public/pieces/LICENSE.txt`.
+- Stockfish (GPL-3.0) via the `stockfish` npm package by Nathan Rugg.
+- Live games from the Lichess broadcast API.
 
 ## Licence
 
