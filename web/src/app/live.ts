@@ -1,0 +1,273 @@
+// Live mode: picks a broadcast round and game, follows the round's stream and
+// re-analyses every new position of the selected game with the engine.
+
+import type { EngineAdapter } from '../engine';
+import type { BroadcastClient } from '../live';
+import { GameStore } from '../live';
+import type { BroadcastGame, BroadcastRound, ColorMode, Evaluation } from '../types';
+import { ClockTicker } from '../ui/clock';
+import type { ThemeController } from '../ui/theme';
+import type { LiveView } from '../ui/view';
+import { playerName } from '../ui/view';
+import { followRound, withRetry, type FollowStatus } from './follow';
+
+export type LiveClient = Pick<
+  BroadcastClient,
+  'listActiveRounds' | 'listPastRounds' | 'fetchRoundGames' | 'streamRound'
+>;
+export type LiveEngine = Pick<EngineAdapter, 'analyse' | 'stop' | 'init' | 'name'>;
+
+export interface LiveAppDeps {
+  client: LiveClient;
+  engine: LiveEngine;
+  view: LiveView;
+  theme: ThemeController;
+  /** Query string parameters (`round`, `game`). */
+  params: URLSearchParams;
+  /** Called with the new query string when the selection changes. */
+  onSelection?: (params: URLSearchParams) => void;
+  now?: () => number;
+}
+
+/** Location text from a PGN Site header, unless it is empty, unknown or a URL. */
+export function siteText(site: string | undefined): string | null {
+  const s = (site ?? '').trim();
+  if (s === '' || s === '?' || /^https?:\/\//i.test(s)) return null;
+  return s;
+}
+
+/** Kicker line, e.g. "World Championship 2026 · Geneva · Live". */
+export function kickerText(round: BroadcastRound | undefined, game: BroadcastGame): string {
+  const parts: string[] = [];
+  const tour = round?.tourName ?? game.headers.Event;
+  if (tour && tour.trim() !== '' && tour !== '?') parts.push(tour.trim());
+  const site = siteText(game.headers.Site);
+  if (site && !parts.some((p) => p.includes(site))) parts.push(site);
+  const live = (round?.ongoing ?? true) && game.result === '*';
+  parts.push(live ? 'Live' : (round?.name ?? 'Final position'));
+  return parts.join(' · ');
+}
+
+/** First game that is still being played, else the first game. */
+export function pickGame(
+  games: readonly BroadcastGame[],
+  wanted: string | null,
+): BroadcastGame | undefined {
+  return (
+    (wanted ? games.find((g) => g.id === wanted) : undefined) ??
+    games.find((g) => g.result === '*') ??
+    games[0]
+  );
+}
+
+function followText(status: FollowStatus, round: BroadcastRound | undefined): string {
+  switch (status.kind) {
+    case 'connecting':
+      return 'Connecting to Lichess...';
+    case 'live':
+      return round?.ongoing === false ? 'Lichess broadcast · round finished' : 'Live from Lichess';
+    case 'ended':
+      return round?.ongoing
+        ? 'Stream closed, reconnecting...'
+        : 'Lichess broadcast · round finished';
+    case 'retrying': {
+      const s = Math.round(status.delayMs / 1000);
+      return status.rateLimited
+        ? `Lichess rate limit reached, retrying in ${s}s`
+        : `Connection problem, retrying in ${s}s`;
+    }
+  }
+}
+
+export class LiveApp {
+  private readonly d: LiveAppDeps;
+  private readonly now: () => number;
+  private readonly store = new GameStore();
+  private readonly ticker = new ClockTicker();
+  private rounds: BroadcastRound[] = [];
+  private round: BroadcastRound | undefined;
+  private gameId: string | undefined;
+  private analysedFen: string | undefined;
+  private lastEval: Evaluation | null = null;
+  private streamAbort: AbortController | null = null;
+  private readonly lifetime = new AbortController();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private streamStatus = 'Loading broadcasts...';
+  private engineStatus = 'Engine loading';
+
+  constructor(deps: LiveAppDeps) {
+    this.d = deps;
+    this.now = deps.now ?? (() => Date.now());
+  }
+
+  get selectedRound(): BroadcastRound | undefined {
+    return this.round;
+  }
+
+  get selectedGameId(): string | undefined {
+    return this.gameId;
+  }
+
+  async start(): Promise<void> {
+    this.timer = setInterval(() => this.tick(), 1000);
+    this.d.engine
+      .init()
+      .then(() => {
+        this.engineStatus = this.d.engine.name ?? 'Engine ready';
+        this.renderStatus();
+      })
+      .catch(() => {
+        this.engineStatus = 'Engine unavailable';
+        this.renderStatus();
+      });
+    this.renderStatus();
+
+    const signal = this.lifetime.signal;
+    const onRetry = (ms: number): void => {
+      this.streamStatus = `Lichess unavailable, retrying in ${Math.round(ms / 1000)}s`;
+      this.renderStatus();
+    };
+    const active = (await withRetry(() => this.d.client.listActiveRounds(), signal, onRetry)) ?? [];
+    let rounds = active;
+    const wanted = this.d.params.get('round');
+    let notice: string | null = null;
+    if (!rounds.some((r) => r.ongoing) && !(wanted && rounds.some((r) => r.id === wanted))) {
+      const past = await this.d.client.listPastRounds().catch(() => [] as BroadcastRound[]);
+      rounds = [...rounds, ...past];
+      notice = 'No broadcast is live right now, showing the latest round available.';
+    }
+    if (wanted && !rounds.some((r) => r.id === wanted)) {
+      rounds = [
+        { id: wanted, name: wanted, tourId: '', tourName: 'Round', ongoing: true, finished: false },
+        ...rounds,
+      ];
+      notice = null;
+    }
+    this.rounds = rounds;
+    const round = (wanted ? rounds.find((r) => r.id === wanted) : undefined) ?? rounds[0];
+    if (!round) {
+      this.d.view.setNotice('No Lichess broadcasts could be found right now. Try again later.');
+      this.streamStatus = 'No broadcasts';
+      this.renderStatus();
+      return;
+    }
+    this.d.view.setNotice(notice);
+    await this.selectRound(round.id, this.d.params.get('game'));
+  }
+
+  stopAll(): void {
+    this.lifetime.abort();
+    this.streamAbort?.abort();
+    if (this.timer !== undefined) clearInterval(this.timer);
+    this.d.engine.stop();
+  }
+
+  setMode(mode: ColorMode): void {
+    this.d.theme.setMode(mode);
+    this.d.view.setMode(mode);
+  }
+
+  async selectRound(roundId: string, wantedGame: string | null = null): Promise<void> {
+    const round = this.rounds.find((r) => r.id === roundId);
+    if (!round) return;
+    this.streamAbort?.abort();
+    const abort = new AbortController();
+    this.streamAbort = abort;
+    this.round = round;
+    this.d.view.setRounds(this.rounds, round.id);
+    this.store.clear();
+    this.gameId = undefined;
+    this.streamStatus = 'Loading games...';
+    this.renderStatus();
+
+    const games =
+      (await withRetry(
+        () => this.d.client.fetchRoundGames(round.id),
+        abort.signal,
+        (ms) => {
+          this.streamStatus = `Could not load games, retrying in ${Math.round(ms / 1000)}s`;
+          this.renderStatus();
+        },
+      )) ?? [];
+    if (abort.signal.aborted) return;
+    for (const g of games) this.store.upsert(g);
+    const game = pickGame(this.store.list(), wantedGame);
+    this.d.view.setGames(this.store.list(), game?.id);
+    if (game) this.selectGame(game.id);
+    else this.d.view.setNotice('This round has no games yet.');
+
+    void followRound(
+      {
+        stream: (onGame, signal) => this.d.client.streamRound(round.id, onGame, signal),
+        onGame: (g) => this.onStreamGame(g),
+        onStatus: (s) => {
+          this.streamStatus = followText(s, round);
+          this.renderStatus();
+        },
+        reconnectOnEnd: () => round.ongoing,
+      },
+      abort.signal,
+    );
+  }
+
+  selectGame(gameId: string): void {
+    const game = this.store.get(gameId);
+    if (!game) return;
+    this.gameId = game.id;
+    this.analysedFen = undefined;
+    this.lastEval = null;
+    this.d.theme.resetScore(null);
+    this.d.view.setGames(this.store.list(), game.id);
+    this.show(game);
+    const params = new URLSearchParams(this.d.params);
+    if (this.round) params.set('round', this.round.id);
+    params.set('game', game.id);
+    this.d.onSelection?.(params);
+  }
+
+  private onStreamGame(game: BroadcastGame): void {
+    const prev = this.store.get(game.id);
+    const { changed } = this.store.upsert(game);
+    if (!changed) return;
+    // Rebuild the game list only when an entry's label changes.
+    if (!prev || prev.result !== game.result) {
+      this.d.view.setGames(this.store.list(), this.gameId);
+    }
+    if (this.gameId === undefined) {
+      this.d.view.setNotice(null);
+      this.selectGame(game.id);
+      return;
+    }
+    if (game.id === this.gameId) this.show(game);
+  }
+
+  private show(game: BroadcastGame): void {
+    const { view } = this.d;
+    view.setHeadline(kickerText(this.round, game), playerName(game.white), playerName(game.black));
+    view.setGame(game);
+    this.ticker.reset(game.clocks, game.turn, game.result, this.now());
+    view.setClocks(this.ticker.at(this.now()));
+    view.setEvaluation(this.lastEval, game.turn, game.result);
+    if (this.analysedFen === game.fen) return;
+    this.analysedFen = game.fen;
+    const id = game.id;
+    this.d.engine.analyse(game.fen, (evaluation) => {
+      if (this.gameId !== id) return;
+      const current = this.store.get(id) ?? game;
+      this.lastEval = evaluation;
+      view.setEvaluation(evaluation, current.turn, current.result);
+      this.d.theme.onEval(evaluation.score, evaluation.depth);
+      this.engineStatus = `${this.d.engine.name ?? 'Engine'} · depth ${evaluation.depth}`;
+      this.renderStatus();
+    });
+  }
+
+  private tick(): void {
+    this.d.view.setClocks(this.ticker.at(this.now()));
+    this.d.theme.tick();
+  }
+
+  private renderStatus(): void {
+    this.d.view.setStatus(`${this.streamStatus} · ${this.engineStatus}`);
+  }
+}

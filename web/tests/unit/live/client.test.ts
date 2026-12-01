@@ -85,6 +85,23 @@ describe('BroadcastClient.listActiveRounds', () => {
   });
 });
 
+describe('BroadcastClient.listPastRounds', () => {
+  it('maps the first page of past broadcasts', async () => {
+    const { fetch } = fakeFetch(() => new Response(fixture('broadcast-top.json')));
+    const rounds = await new BroadcastClient({ fetch }).listPastRounds();
+    expect(rounds.map((r) => [r.id, r.finished])).toEqual([
+      ['9mD7sdMr', true],
+      ['DINzOJrP', true],
+    ]);
+    expect(rounds[0]?.tourName).toBe("Bulgarian Women's Individual Championship 2026");
+  });
+
+  it('gives [] when past is missing', async () => {
+    const { fetch } = fakeFetch(() => new Response('{"active":[]}'));
+    await expect(new BroadcastClient({ fetch }).listPastRounds()).resolves.toEqual([]);
+  });
+});
+
 describe('BroadcastClient.fetchRoundGames', () => {
   it('fetches the round PGN and parses every game', async () => {
     const { fetch, calls } = fakeFetch(() => new Response(fixture('round-finished.pgn')));

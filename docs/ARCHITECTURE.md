@@ -17,7 +17,7 @@ flowchart TB
         BAR["Eval bar + graph"]
         MODES["Mode controller<br/>Training · Review · Live"]
         ADAPTER["Engine adapter<br/>UCI over postMessage"]
-        WDL["WDL predictor<br/>runs in browser"]
+        WDL["W/D/L chances<br/>v1: estimate from eval<br/>v4: WDL model in browser"]
     end
 
     subgraph Worker["Web Worker"]
@@ -51,6 +51,15 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/live/stream.ts` | Splits a streamed PGN into complete games across chunk boundaries |
 | `web/src/live/pgn.ts` | Parses a game PGN with chessops: moves, FEN, `[%clk]` clocks |
 | `web/src/live/store.ts` | Keeps the latest state of every game in the round |
+| `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, analyse a FEN, stop, drop stale output |
+| `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
+| `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI |
+| `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped connections) |
+| `web/src/ui/` | DOM views: page layout, board (chessground), eval bar, clocks, moves, colour mode control, theme switching |
+| `web/src/styles/` | Page CSS and the Chessnut piece CSS |
+| `web/scripts/copy-engine.mjs` | Copies the Stockfish worker, wasm and licence into `web/public/engine/` before dev and build |
+
+The UI design (layout, colours, themes, fonts, pieces) is specified in [DESIGN.md](DESIGN.md).
 
 ## 2. Live mode
 
@@ -59,7 +68,7 @@ sequenceDiagram
     participant L as Lichess broadcast API
     participant A as Web app
     participant E as Engine (Web Worker)
-    participant P as WDL predictor
+    participant P as W/D/L estimate (v4: WDL model)
 
     A->>L: Open PGN stream for the round
     loop Every move played on the board
@@ -69,9 +78,9 @@ sequenceDiagram
         A->>E: position fen ... / go infinite
         loop As search deepens
             E-->>A: info depth N score cp X
-            A->>P: eval + clocks + ratings + material
+            A->>P: eval (v4 adds clocks, ratings, material)
             P-->>A: Win / draw / loss %
-            A->>A: Update eval bar
+            A->>A: Update eval bar, score, verdict, theme
         end
     end
 ```
@@ -128,7 +137,7 @@ Centipawns are mapped to a win percentage so the bar moves smoothly (same curve 
 win% = 50 + 50 × (2 / (1 + e^(−0.00368208 × cp)) − 1)
 ```
 
-A forced mate fills the bar completely. In v4 the bar can switch to the WDL predictor's output, which accounts for clocks and ratings.
+A forced mate fills the bar completely. In v1 the result prediction is an estimate derived from the same curve (`estimateWdl` in `web/src/lib/eval.ts`). In v4 the bar can switch to the WDL predictor's output, which accounts for clocks and ratings.
 
 ## 6. Engine internals
 

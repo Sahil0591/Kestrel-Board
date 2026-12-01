@@ -1,0 +1,2 @@
+# Stockfish worker + wasm, copied from node_modules by scripts/copy-engine.mjs
+public/engine/
