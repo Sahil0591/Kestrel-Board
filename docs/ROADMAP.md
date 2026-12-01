@@ -41,6 +41,7 @@ gantt
 - [ ] Eval bar with win% curve, sign flip for Black
 - [ ] Lichess broadcast stream → board updates
 - [ ] Clocks display
+- [ ] Handle Lichess rate limits and dropped streams (retry with backoff)
 - [ ] Deploy to Vercel, link in README
 
 ## v2: Kestrel engine, training mode and review

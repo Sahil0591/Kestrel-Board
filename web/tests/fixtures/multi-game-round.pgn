@@ -1,0 +1,38 @@
+[Event "Kestrel Fixture Open"]
+[Round "3.1"]
+[White "Alpha, Ann"]
+[Black "Beta, Bob"]
+[Result "1-0"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-3/RoUnD003/gameAAAA"]
+
+1. e4 { [%clk 1:30:00] } 1... e5 { [%clk 1:29:58] } 2. Bc4 { [%clk 1:28:10] } 2... Nc6 { [%clk 1:27:30] } 3. Qh5 { [%clk 1:23:45] } 3... Nf6 { [%clk 1:20:07] } 4. Qxf7# 1-0
+
+
+[Event "Kestrel Fixture Open"]
+[Round "3.2"]
+[White "Epsilon, Eve"]
+[Black "Zeta, Zak"]
+[Result "*"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-3/RoUnD003/gameBBBB"]
+
+1. e4 { [%clk 1:30:00] } 1... e5 { [%clk 1:29:58] } 2. Nf3 { [%clk 1:29:00] } 2... Nc6 { [%clk 1:28:00] } 3. Bc4 { [%clk 1:27:00] } 3... Bc5 { [%clk 1:26:00] } 4. O-O { [%clk 1:25:00] } *
+
+
+[Event "Kestrel Fixture Open"]
+[Round "3.3"]
+[White "Eta, Eli"]
+[Black "Theta, Tom"]
+[Result "1/2-1/2"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-3/RoUnD003/gameCCCC"]
+
+1. d4 { [%clk 1:30:00] } 1/2-1/2
+
+
+[Event "Kestrel Fixture Open"]
+[Round "3.4"]
+[White "Iota, Ivy"]
+[Black "Kappa, Kim"]
+[Result "*"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-3/RoUnD003/gameDDDD"]
+
+*

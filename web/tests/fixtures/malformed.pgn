@@ -1,0 +1,30 @@
+[Event "Kestrel Fixture Open"]
+[Round "4.1"]
+[White "Alpha, Ann"]
+[Black "Beta, Bob"]
+[Result "*"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-4/RoUnD004/illegal1"]
+
+1. e4 { [%clk 1:30:00] } 1... e5 { [%clk 1:29:58] } 2. Ke3 { [%clk 1:29:00] } 2... Nc6 3. Nf3 *
+
+
+this is not a pgn at all }}} {{ ]]] [[
+%%% 1. Zz9 Qq0 ### 
+
+[Event "Kestrel Fixture Open"]
+[Round "4.2"]
+[White "Epsilon, Eve"]
+[Black "Zeta, Zak"]
+[Result "*"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-4/RoUnD004/trunc002"]
+
+1. d4 { [%clk 1:30:00] } 1... d5 { [%clk 1:29:5
+[Event "Kestrel Fixture Open"]
+[Round "4.3"]
+[White "Eta, E
+[Black "Theta, Tom"]
+[Result "*"]
+[GameURL "https://lichess.org/broadcast/kestrel-fixture-open/round-4/RoUnD004/valid003"]
+
+1. c4 { [%clk 1:30:00] } 1... e5 { [%clk 1:29:58] } 2. Nc3 { [%clk 1:29:00] } *
+
