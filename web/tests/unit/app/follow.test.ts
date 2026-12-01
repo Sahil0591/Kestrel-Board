@@ -149,3 +149,40 @@ describe('withRetry', () => {
     expect(result).toBeUndefined();
   });
 });
+
+describe('withRetry: permanent errors', () => {
+  it('does not retry a 404 (or other 4xx except 429) and rethrows it', async () => {
+    for (const status of [400, 403, 404, 410]) {
+      const err = new Error(`Lichess request /api/broadcast/round/x.pgn failed: HTTP ${status}`);
+      const task = vi.fn(() => Promise.reject(err));
+      const onRetry = vi.fn();
+      // Stop after a few sleeps so a regression fails instead of looping forever.
+      const controller = new AbortController();
+      let sleeps = 0;
+      const sleep = (): Promise<void> => {
+        if (++sleeps >= 3) controller.abort();
+        return Promise.resolve();
+      };
+      await expect(withRetry(task, controller.signal, onRetry, sleep)).rejects.toBe(err);
+      expect(task).toHaveBeenCalledTimes(1);
+      expect(onRetry).not.toHaveBeenCalled();
+    }
+  });
+
+  it('still retries 429 and 5xx', async () => {
+    for (const status of [429, 500, 503]) {
+      const task = vi
+        .fn<() => Promise<string>>()
+        .mockRejectedValueOnce(new Error(`HTTP ${status}`))
+        .mockResolvedValueOnce('ok');
+      await expect(
+        withRetry(
+          task,
+          new AbortController().signal,
+          () => undefined,
+          () => Promise.resolve(),
+        ),
+      ).resolves.toBe('ok');
+    }
+  });
+});

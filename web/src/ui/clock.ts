@@ -31,9 +31,17 @@ export class ClockTicker {
     sinceMs: 0,
   };
 
-  /** New broadcast data: restart the local countdown from these values. */
-  reset(clocks: Clocks, turn: Color, result: GameResult, nowMs: number): void {
-    this.base = { clocks: { ...clocks }, turn, running: result === '*', sinceMs: nowMs };
+  /**
+   * New broadcast data: restart the local countdown from these values. Clocks
+   * only tick while the round is live (`roundLive`) and the game is unfinished.
+   */
+  reset(clocks: Clocks, turn: Color, result: GameResult, nowMs: number, roundLive = true): void {
+    this.base = {
+      clocks: { ...clocks },
+      turn,
+      running: roundLive && result === '*',
+      sinceMs: nowMs,
+    };
   }
 
   /** Clocks to display at `nowMs`; only the side to move ticks, never below 0. */

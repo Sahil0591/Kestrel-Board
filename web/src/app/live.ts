@@ -2,7 +2,7 @@
 // re-analyses every new position of the selected game with the engine.
 
 import type { EngineAdapter } from '../engine';
-import type { BroadcastClient } from '../live';
+import type { BroadcastClient, TopRounds } from '../live';
 import { GameStore } from '../live';
 import type { BroadcastGame, BroadcastRound, ColorMode, Evaluation } from '../types';
 import { ClockTicker } from '../ui/clock';
@@ -11,10 +11,19 @@ import type { LiveView } from '../ui/view';
 import { playerName } from '../ui/view';
 import { followRound, withRetry, type FollowStatus } from './follow';
 
-export type LiveClient = Pick<
-  BroadcastClient,
-  'listActiveRounds' | 'listPastRounds' | 'fetchRoundGames' | 'streamRound'
->;
+/** One-line notice when a round cannot be loaded and another is shown instead. */
+export function missingRoundText(roundId: string, err: unknown, next?: BroadcastRound): string {
+  const status = err instanceof Error ? /\bHTTP (\d{3})\b/.exec(err.message)?.[1] : undefined;
+  const what =
+    status === '404'
+      ? `Round "${roundId}" was not found on Lichess`
+      : `Round "${roundId}" could not be loaded from Lichess${status ? ` (HTTP ${status})` : ''}`;
+  return next
+    ? `${what}, showing ${next.tourName}: ${next.name} instead.`
+    : `${what}, and no other broadcasts are available right now.`;
+}
+
+export type LiveClient = Pick<BroadcastClient, 'listRounds' | 'fetchRoundGames' | 'streamRound'>;
 export type LiveEngine = Pick<EngineAdapter, 'analyse' | 'stop' | 'init' | 'name'>;
 
 export interface LiveAppDeps {
@@ -127,13 +136,18 @@ export class LiveApp {
       this.streamStatus = `Lichess unavailable, retrying in ${Math.round(ms / 1000)}s`;
       this.renderStatus();
     };
-    const active = (await withRetry(() => this.d.client.listActiveRounds(), signal, onRetry)) ?? [];
+    let top: TopRounds = { active: [], past: [] };
+    try {
+      top = (await withRetry(() => this.d.client.listRounds(), signal, onRetry)) ?? top;
+    } catch {
+      // A permanent HTTP error: treated as no broadcasts.
+    }
+    const { active, past } = top;
     let rounds = active;
     const wanted = this.d.params.get('round');
     let notice: string | null = null;
     if (!rounds.some((r) => r.ongoing) && !(wanted && rounds.some((r) => r.id === wanted))) {
-      const past = await this.d.client.listPastRounds().catch(() => [] as BroadcastRound[]);
-      rounds = [...rounds, ...past];
+      rounds = [...rounds, ...past.filter((p) => !rounds.some((r) => r.id === p.id))];
       notice = 'No broadcast is live right now, showing the latest round available.';
     }
     if (wanted && !rounds.some((r) => r.id === wanted)) {
@@ -180,15 +194,34 @@ export class LiveApp {
     this.streamStatus = 'Loading games...';
     this.renderStatus();
 
-    const games =
-      (await withRetry(
-        () => this.d.client.fetchRoundGames(round.id),
-        abort.signal,
-        (ms) => {
-          this.streamStatus = `Could not load games, retrying in ${Math.round(ms / 1000)}s`;
-          this.renderStatus();
-        },
-      )) ?? [];
+    let games: BroadcastGame[];
+    try {
+      games =
+        (await withRetry(
+          () => this.d.client.fetchRoundGames(round.id),
+          abort.signal,
+          (ms) => {
+            this.streamStatus = `Could not load games, retrying in ${Math.round(ms / 1000)}s`;
+            this.renderStatus();
+          },
+        )) ?? [];
+    } catch (err) {
+      // A permanent error (e.g. 404 for an unknown ?round=): drop the round and
+      // fall back to the normal choice (first active round, else latest past).
+      if (abort.signal.aborted) return;
+      this.rounds = this.rounds.filter((r) => r.id !== round.id);
+      const next = this.rounds[0];
+      this.d.view.setNotice(missingRoundText(round.id, err, next));
+      if (next) {
+        await this.selectRound(next.id);
+        return;
+      }
+      this.round = undefined;
+      this.d.view.setRounds(this.rounds, undefined);
+      this.streamStatus = 'No broadcasts';
+      this.renderStatus();
+      return;
+    }
     if (abort.signal.aborted) return;
     for (const g of games) this.store.upsert(g);
     const game = pickGame(this.store.list(), wantedGame);
@@ -245,7 +278,9 @@ export class LiveApp {
     const { view } = this.d;
     view.setHeadline(kickerText(this.round, game), playerName(game.white), playerName(game.black));
     view.setGame(game);
-    this.ticker.reset(game.clocks, game.turn, game.result, this.now());
+    // Clocks only tick in a live round (not in a finished or past fallback one).
+    const roundLive = this.round?.ongoing ?? true;
+    this.ticker.reset(game.clocks, game.turn, game.result, this.now(), roundLive);
     view.setClocks(this.ticker.at(this.now()));
     view.setEvaluation(this.lastEval, game.turn, game.result);
     if (this.analysedFen === game.fen) return;

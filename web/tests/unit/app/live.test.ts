@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixture } from '../../fixtures/load';
 import { LiveApp, kickerText, pickGame, siteText, type LiveClient } from '../../../src/app/live';
-import { parseGame, parseRoundPgn } from '../../../src/live';
+import { BroadcastClient, parseGame, parseRoundPgn } from '../../../src/live';
 import type { InfoListener } from '../../../src/engine';
 import { ThemeController } from '../../../src/ui/theme';
 import { LiveView } from '../../../src/ui/view';
@@ -50,8 +50,7 @@ class FakeEngine {
 function makeClient(overrides: Partial<LiveClient> = {}) {
   let push: ((g: BroadcastGame) => void) | null = null;
   const client: LiveClient = {
-    listActiveRounds: vi.fn(() => Promise.resolve([ROUND])),
-    listPastRounds: vi.fn(() => Promise.resolve([])),
+    listRounds: vi.fn(() => Promise.resolve({ active: [ROUND], past: [] })),
     fetchRoundGames: vi.fn(() => Promise.resolve(games)),
     streamRound: vi.fn(
       (_id: string, onGame: (g: BroadcastGame) => void, signal?: AbortSignal) =>
@@ -218,8 +217,7 @@ describe('LiveApp', () => {
   it('falls back to the latest past round with a notice when nothing is live', async () => {
     const past: BroadcastRound = { ...ROUND, id: 'past1', ongoing: false, finished: true };
     const { client } = makeClient({
-      listActiveRounds: vi.fn(() => Promise.resolve([])),
-      listPastRounds: vi.fn(() => Promise.resolve([past])),
+      listRounds: vi.fn(() => Promise.resolve({ active: [], past: [past] })),
     });
     const { app: live } = start(client);
     await live.start();
@@ -230,13 +228,78 @@ describe('LiveApp', () => {
 
   it('never leaves the page blank when Lichess has nothing', async () => {
     const { client } = makeClient({
-      listActiveRounds: vi.fn(() => Promise.resolve([])),
-      listPastRounds: vi.fn(() => Promise.reject(new Error('HTTP 500'))),
+      listRounds: vi.fn(() => Promise.resolve({ active: [], past: [] })),
     });
     const { app: live } = start(client);
     await live.start();
     expect(text('.notice')).toMatch(/No Lichess broadcasts/);
     expect(text('h1')).toBe('Kestrel Board');
     expect(document.querySelector('.mode-control')).not.toBeNull();
+  });
+});
+
+describe('LiveApp: reviewer fixes', () => {
+  it('falls back to the normal round when ?round= is unknown (404), without retrying', async () => {
+    const fetchRoundGames = vi.fn((id: string) =>
+      id === 'bogus'
+        ? Promise.reject(
+            new Error('Lichess request /api/broadcast/round/bogus.pgn failed: HTTP 404'),
+          )
+        : Promise.resolve(games),
+    );
+    const { client } = makeClient({ fetchRoundGames });
+    const { app: live, onSelection } = start(client, '?round=bogus');
+    await live.start();
+    expect(fetchRoundGames.mock.calls.filter(([id]) => id === 'bogus')).toHaveLength(1);
+    expect(live.selectedRound?.id).toBe('RoUnD003');
+    expect(live.selectedGameId).toBe('gameBBBB');
+    expect(text('.notice')).toMatch(/bogus.*not found/i);
+    expect(text('.status')).not.toMatch(/retrying/);
+    expect([...document.querySelectorAll('option')].map((o) => o.value)).not.toContain('bogus');
+    expect(onSelection.mock.calls.at(-1)?.[0].get('round')).toBe('RoUnD003');
+  });
+
+  it('falls back to the latest past round when ?round= is unknown and nothing is live', async () => {
+    const past: BroadcastRound = { ...ROUND, id: 'past1', ongoing: false, finished: true };
+    const { client } = makeClient({
+      listRounds: vi.fn(() => Promise.resolve({ active: [], past: [past] })),
+      fetchRoundGames: vi.fn((id: string) =>
+        id === 'bogus' ? Promise.reject(new Error('HTTP 404')) : Promise.resolve(games),
+      ),
+    });
+    const { app: live } = start(client, '?round=bogus');
+    await live.start();
+    expect(live.selectedRound?.id).toBe('past1');
+    expect(text('.notice')).toMatch(/bogus.*not found/i);
+  });
+
+  it('does not tick clocks of unfinished games in a round that is not live', async () => {
+    const past: BroadcastRound = { ...ROUND, id: 'past1', ongoing: false, finished: true };
+    const { client } = makeClient({
+      listRounds: vi.fn(() => Promise.resolve({ active: [], past: [past] })),
+    });
+    const { app: live } = start(client);
+    await live.start();
+    expect(live.selectedGameId).toBe('gameBBBB');
+    expect(text('.player--black .player__clock')).toBe('1:26:00');
+    vi.advanceTimersByTime(5000);
+    expect(text('.player--black .player__clock')).toBe('1:26:00');
+  });
+
+  it('requests /api/broadcast/top only once when falling back to past rounds', async () => {
+    const top = JSON.parse(fixture('broadcast-top.json')) as { past: unknown };
+    const urls: string[] = [];
+    const fetchFn = ((input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith('/api/broadcast/top')) {
+        return Promise.resolve(new Response(JSON.stringify({ active: [], past: top.past })));
+      }
+      return Promise.resolve(new Response(fixture('round-finished.pgn')));
+    }) as typeof fetch;
+    const { app: live } = start(new BroadcastClient({ fetch: fetchFn }));
+    await live.start();
+    expect(live.selectedRound?.id).toBe('9mD7sdMr');
+    expect(urls.filter((u) => u.endsWith('/api/broadcast/top'))).toHaveLength(1);
   });
 });

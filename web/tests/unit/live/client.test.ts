@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fixture } from '../../fixtures/load';
 import { BroadcastClient } from '../../../src/live';
+import { followRound, type FollowStatus } from '../../../src/app/follow';
 import type { BroadcastGame } from '../../../src/types';
 
 interface Call {
@@ -191,7 +192,9 @@ describe('BroadcastClient.streamRound', () => {
     enqueue?.(first);
     await expect(done).resolves.toBeUndefined();
     expect(seen).toHaveLength(1);
-    expect(calls[0]?.init?.signal).toBe(controller.signal);
+    // fetch gets the client's own signal (also aborted by the idle timer),
+    // which follows the caller's abort.
+    expect(calls[0]?.init?.signal?.aborted).toBe(true);
   });
 
   it('resolves when fetch itself rejects because of an abort', async () => {
@@ -225,5 +228,121 @@ describe('BroadcastClient.streamRound', () => {
     await expect(new BroadcastClient({ fetch }).streamRound('x', () => undefined)).rejects.toThrow(
       'Failed to fetch',
     );
+  });
+});
+
+describe('BroadcastClient.listRounds', () => {
+  it('gets active and past rounds from one /api/broadcast/top request', async () => {
+    const { fetch, calls } = fakeFetch(() => new Response(fixture('broadcast-top.json')));
+    const { active, past } = await new BroadcastClient({ fetch }).listRounds();
+    expect(calls.map((c) => c.url)).toEqual(['https://lichess.org/api/broadcast/top']);
+    expect(active.map((r) => r.id)).toEqual(['na19cidE', 'fljlzd0L', 'OZYNuhhF', 'sJNJAOge']);
+    expect(past.map((r) => r.id)).toEqual(['9mD7sdMr', 'DINzOJrP']);
+  });
+});
+
+describe('BroadcastClient.streamRound idle timeout', () => {
+  const GAME = '[White "A"]\n[Black "B"]\n[Result "*"]\n\n1. e4 *\n\n';
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A body that stays open until the test pushes text into it. */
+  function openBody(): { body: ReadableStream<Uint8Array>; push: (s: string) => void } {
+    let push: (s: string) => void = () => undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (s) => controller.enqueue(new TextEncoder().encode(s));
+      },
+    });
+    return { body, push: (s) => push(s) };
+  }
+
+  function track(p: Promise<void>): { settled: () => unknown } {
+    let result: unknown = 'pending';
+    p.then(
+      () => (result = 'resolved'),
+      (err: unknown) => (result = err),
+    );
+    return { settled: () => result };
+  }
+
+  it('rejects when an open stream sends nothing for the idle timeout', async () => {
+    vi.useFakeTimers();
+    const { body, push } = openBody();
+    const { fetch } = fakeFetch(() => new Response(body));
+    const seen: BroadcastGame[] = [];
+    const client = new BroadcastClient({ fetch, streamIdleTimeoutMs: 1000 });
+    const t = track(client.streamRound('x', (g) => seen.push(g)));
+    await vi.advanceTimersByTimeAsync(0);
+    push(GAME);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(t.settled()).toBe('pending');
+    expect(seen).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.settled()).toBeInstanceOf(Error);
+    expect(String(t.settled())).toMatch(/idle/);
+  });
+
+  it('treats any received bytes, such as keep-alive newlines, as activity', async () => {
+    vi.useFakeTimers();
+    const { body, push } = openBody();
+    const { fetch } = fakeFetch(() => new Response(body));
+    const client = new BroadcastClient({ fetch, streamIdleTimeoutMs: 1000 });
+    const t = track(client.streamRound('x', () => undefined));
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(900);
+      push('\n');
+    }
+    await vi.advanceTimersByTimeAsync(900);
+    expect(t.settled()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(t.settled()).toBeInstanceOf(Error);
+  });
+
+  it('defaults to 90 seconds and also covers a fetch that never answers', async () => {
+    vi.useFakeTimers();
+    const fetch = ((_: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('aborted', 'AbortError')),
+        );
+      })) as typeof globalThis.fetch;
+    const t = track(new BroadcastClient({ fetch }).streamRound('x', () => undefined));
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(t.settled()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(String(t.settled())).toMatch(/idle/);
+  });
+
+  it('lets followRound reconnect after an idle stream', async () => {
+    vi.useFakeTimers();
+    const pushes: Array<(s: string) => void> = [];
+    const { fetch, calls } = fakeFetch(() => {
+      const { body, push } = openBody();
+      pushes.push(push);
+      return new Response(body);
+    });
+    const client = new BroadcastClient({ fetch, streamIdleTimeoutMs: 1000 });
+    const statuses: FollowStatus[] = [];
+    const controller = new AbortController();
+    const done = followRound(
+      {
+        stream: (onGame, signal) => client.streamRound('x', onGame, signal),
+        onGame: () => undefined,
+        onStatus: (s) => statuses.push(s),
+        reconnectOnEnd: () => true,
+      },
+      controller.signal,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    pushes[0]?.(GAME);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(statuses.map((s) => s.kind)).toEqual(['connecting', 'live', 'retrying']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls).toHaveLength(2);
+    controller.abort();
+    await done;
   });
 });

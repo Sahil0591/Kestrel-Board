@@ -3,9 +3,9 @@
 // `last-move` overlay each highlighted square gets a class saying whether it
 // is a light or a dark square, and the CSS paints the matching colour.
 
-import { Chessground } from 'chessground';
-import type { Api } from 'chessground/api';
-import type { Key } from 'chessground/types';
+import { Chessground } from '@lichess-org/chessground';
+import type { Api } from '@lichess-org/chessground/api';
+import type { Key } from '@lichess-org/chessground/types';
 
 /** True for dark squares (a1 is dark). */
 export function isDarkSquare(key: string): boolean {
@@ -30,6 +30,18 @@ export function lastMoveClasses(uciMove: string | undefined): Map<Key, string> {
   return out;
 }
 
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+/** True when the user asks for reduced motion. Safe where matchMedia is missing (jsdom). */
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia(REDUCED_MOTION).matches;
+  } catch {
+    return false;
+  }
+}
+
 export class Board {
   readonly el: HTMLElement;
   private readonly cg: Api;
@@ -42,7 +54,8 @@ export class Board {
       orientation: 'white',
       viewOnly: true,
       coordinates: false,
-      animation: { enabled: true, duration: 150 },
+      // No piece animation under prefers-reduced-motion: reduce.
+      animation: { enabled: !prefersReducedMotion(), duration: 150 },
       highlight: { lastMove: false, check: false },
       drawable: { enabled: false, visible: false },
     });

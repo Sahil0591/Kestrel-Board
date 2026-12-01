@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Board } from '../../../src/ui/board';
 
 const nextFrame = (): Promise<void> => new Promise((r) => setTimeout(r, 100));
@@ -22,5 +22,45 @@ describe('Board (chessground)', () => {
     expect(board.el.querySelectorAll('square.last-move')).toHaveLength(0);
     expect(board.el.classList.contains('cg-wrap')).toBe(true);
     expect(board.el.classList.contains('manipulable')).toBe(false);
+  });
+});
+
+describe('Board animation and reduced motion', () => {
+  const original = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = original;
+  });
+
+  function mockReducedMotion(reduce: boolean): void {
+    window.matchMedia = ((query: string) => ({
+      matches: reduce && query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+  }
+
+  it('disables piece animation when reduced motion is preferred', () => {
+    mockReducedMotion(true);
+    const board = new Board();
+    expect(board['cg'].state.animation.enabled).toBe(false);
+  });
+
+  it('animates pieces otherwise', () => {
+    mockReducedMotion(false);
+    const board = new Board();
+    expect(board['cg'].state.animation.enabled).toBe(true);
+    expect(board['cg'].state.animation.duration).toBe(150);
+  });
+
+  it('animates when matchMedia is missing', () => {
+    // jsdom has no matchMedia by default.
+    (window as { matchMedia?: unknown }).matchMedia = undefined;
+    const board = new Board();
+    expect(board['cg'].state.animation.enabled).toBe(true);
   });
 });

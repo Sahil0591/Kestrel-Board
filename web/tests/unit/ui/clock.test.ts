@@ -51,3 +51,13 @@ describe('ClockTicker', () => {
     expect(t.at(10_000)).toEqual({ white: null, black: 50 });
   });
 });
+
+describe('ClockTicker outside a live round', () => {
+  it('does not tick an unfinished game when the round is not ongoing', () => {
+    const t = new ClockTicker();
+    t.reset({ white: 600, black: 300 }, 'black', '*', 0, false);
+    expect(t.at(10_000)).toEqual({ white: 600, black: 300 });
+    t.reset({ white: 600, black: 300 }, 'black', '*', 0, true);
+    expect(t.at(10_000)).toEqual({ white: 600, black: 290 });
+  });
+});

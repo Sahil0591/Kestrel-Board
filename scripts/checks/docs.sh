@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 missing=0
-for f in README.md docs/ARCHITECTURE.md docs/ML_PIPELINE.md docs/ROADMAP.md; do
+for f in README.md AGENTS.md docs/ARCHITECTURE.md docs/ML_PIPELINE.md docs/ROADMAP.md docs/DESIGN.md; do
   if [ ! -f "$f" ]; then
     echo "missing required doc: $f" >&2
     missing=1

@@ -20,9 +20,10 @@ gantt
     dateFormat YYYY-MM-DD
     axisFormat %b
     section v1
-    Web app + live mode        :v1, 2026-12-07, 3w
+    Web app + live mode        :done, v1, 2026-11-30, 2d
+    Deploy to Vercel           :v1d, after v1, 3d
     section v2
-    Board + movegen + perft    :v2a, after v1, 3w
+    Board + movegen + perft    :v2a, after v1d, 3w
     Search + hand eval + UCI   :v2b, after v2a, 3w
     WASM + training & review   :v2c, after v2b, 3w
     section v3
