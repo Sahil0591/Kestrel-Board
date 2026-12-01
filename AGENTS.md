@@ -5,7 +5,7 @@ These rules apply to every change in this repository, whether made by a person o
 ## Names
 
 - Project and web app: **Kestrel Board** (page title "Kestrel Board").
-- Repository: `Kestrel-Board` (Vercel URL `kestrel-board`).
+- Repository: `Kestrel-Board`. Live site: https://kestrelboard.vercel.app (Vercel, deploys from `main`).
 - Chess engine: **Kestrel**, Rust crate `kestrel-engine` in `engine/`, binary `kestrel`, UCI `id name Kestrel`.
 
 ## Commands

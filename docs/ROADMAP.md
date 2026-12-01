@@ -21,7 +21,7 @@ gantt
     axisFormat %b
     section v1
     Web app + live mode        :done, v1, 2026-11-30, 2d
-    Deploy to Vercel           :v1d, after v1, 3d
+    Deploy to Vercel           :done, v1d, after v1, 1d
     section v2
     Board + movegen + perft    :v2a, after v1d, 3w
     Search + hand eval + UCI   :v2b, after v2a, 3w
@@ -44,7 +44,7 @@ gantt
 - [x] Clocks display
 - [x] Handle Lichess rate limits and dropped streams (retry with backoff)
 - [x] Magazine design: light, dark and winning colour modes
-- [ ] Deploy to Vercel, link in README
+- [x] Deploy to Vercel, link in README
 
 ## v2: Kestrel engine, training mode and review
 
