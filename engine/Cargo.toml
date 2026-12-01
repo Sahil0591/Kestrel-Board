@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Kestrel chess engine"
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kestrel"
+path = "src/main.rs"
+
+[dependencies]

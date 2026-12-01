@@ -1,0 +1,10 @@
+{
+  "name": "kestrel-board-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Tooling for repo checks (Mermaid parsing)",
+  "dependencies": {
+    "jsdom": "^26.0.0",
+    "mermaid": "^11.4.0"
+  }
+}

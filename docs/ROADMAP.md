@@ -1,0 +1,78 @@
+# Roadmap
+
+Every version is a finished, deployable project on its own. Don't start the next one until the current one is live.
+
+```mermaid
+flowchart LR
+    V1["v1<br/>Live mode<br/>on Stockfish"] --> V2["v2<br/>Kestrel engine<br/>+ training & review"]
+    V2 --> V3["v3<br/>Self-trained NNUE"]
+    V3 --> V4["v4<br/>WDL predictor"]
+    V4 -.-> V5["Optional<br/>Leela-style engine"]
+```
+
+## Rough timeline
+
+Estimates only, adjust as I go.
+
+```mermaid
+gantt
+    title Rough plan
+    dateFormat YYYY-MM-DD
+    axisFormat %b
+    section v1
+    Web app + live mode        :v1, 2026-12-07, 3w
+    section v2
+    Board + movegen + perft    :v2a, after v1, 3w
+    Search + hand eval + UCI   :v2b, after v2a, 3w
+    WASM + training & review   :v2c, after v2b, 3w
+    section v3
+    Dataset pipeline           :v3a, after v2c, 1w
+    NNUE training + inference  :v3b, after v3a, 4w
+    section v4
+    WDL predictor              :v4, after v3b, 3w
+    section Polish
+    Write-up + graphs          :p, after v4, 1w
+```
+
+## v1: Live mode on Stockfish
+
+- [ ] Vite + TypeScript project, chessground board
+- [ ] Stockfish WASM in a Web Worker, UCI adapter
+- [ ] Eval bar with win% curve, sign flip for Black
+- [ ] Lichess broadcast stream → board updates
+- [ ] Clocks display
+- [ ] Deploy to Vercel, link in README
+
+## v2: Kestrel engine, training mode and review
+
+- [ ] Board representation (bitboards) + Zobrist hashing
+- [ ] Legal move generation, passing perft suites
+- [ ] Alpha-beta, iterative deepening, quiescence
+- [ ] Move ordering + transposition table
+- [ ] Hand-crafted eval (material + piece-square tables)
+- [ ] UCI protocol, tested in Cute Chess
+- [ ] Compile to WASM, swap out Stockfish
+- [ ] Training mode: adjustable strength, mistake alerts, no best moves
+- [ ] Post-game review: eval graph, turning points, reveal on request
+
+## v3: Self-trained NNUE
+
+- [ ] Dataset pipeline (extract, filter, label)
+- [ ] Train first network on CUDA
+- [ ] Quantise + export weights
+- [ ] Incremental accumulator in the engine, SIMD
+- [ ] SPRT test vs v2, record Elo gain
+- [ ] First self-play retraining round
+
+## v4: WDL predictor
+
+- [ ] Dataset of positions with clocks, ratings and results
+- [ ] Train and calibrate the model
+- [ ] Run in the browser, show win/draw/loss in live mode
+- [ ] Compare accuracy with the plain eval curve
+
+## Polish
+
+- [ ] README write-up: decisions and trade-offs
+- [ ] Graphs: Elo per version, training curves, calibration
+- [ ] Demo GIF of a live game
