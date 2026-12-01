@@ -28,7 +28,7 @@ Page title: **Kestrel Board**. v1 is live mode: a Lichess broadcast game analyse
 
 1. **Evaluation.** The score from `formatScore` (for example `+0.32`, `#-3`) in Space Grotesk 72px, weight 700, line-height 0.9, letter-spacing -0.04em. Then the verdict sentence (15px, muted): `verdict` + `toMoveSentence`, for example "Slight edge to White. Black to move.". For a finished game the second sentence is the result ("Game over: draw."). Before the first engine output the score shows `0.00` in the muted colour and the verdict "Waiting for the engine.". On a new move the previous eval stays until the engine reports on the new position.
 2. **Players.** Two table rows with a 2px ink rule above the first and below the last and a 1px hairline between them. Each row: a 16px colour square (white with a 1px chipEdge border, or #111318 with a 1px chipEdge border), the name in Space Grotesk 24px weight 700, a "WHITE" or "BLACK" label (12px, weight 600, muted), and the clock right-aligned in Space Grotesk 24px. The side to move gets "· TO MOVE" and both its label and clock turn accent colour, weight 700.
-   - Clocks show the latest `%clk` per player, formatted `h:mm:ss` from one hour up, else `m:ss` (`-:--` when the PGN has no clock). While the result is `*` the side to move's clock ticks down locally once a second, restarting from the broadcast value on every update.
+   - Clocks show the latest `%clk` per player, formatted `h:mm:ss` from one hour up, else `m:ss` (`-:--` when the PGN has no clock). While the round is live and the result is `*`, the side to move's clock ticks down locally once a second, restarting from the broadcast value on every update.
 3. **Result prediction.** Heading "Result prediction · Estimate". Three rows: White player (name), Draw, Black player (name). Each row: a 10px colour square, the label, a 12px-high bar on the track colour, and the percentage right-aligned (weight 600). Bar colours: White = white with a 1px chipEdge border, Draw = draw colour, Black = #111318 with a 1px chipEdge border. In v1 the numbers come from `estimateWdl` (derived from the eval curve) and a note under the rows says "Estimated from the engine evaluation."
 4. **Moves.** SAN moves wrapping inline at 15px, move numbers muted (numbering follows the start FEN, `41...` when Black moves first), the latest move in the accent colour, weight 700, with `aria-current="true"`.
 
@@ -61,7 +61,7 @@ Three themes, `white`, `level` and `black`, with the exact colours in `THEMES` (
 - Chessground, view only, white at the bottom, no coordinates, no border radius, 150ms piece animation.
 - Squares: light #E9EDF2, dark #8FA0B5 (`BOARD_COLORS`), drawn as a CSS conic-gradient checkerboard on `cg-board`.
 - Last move: light squares #BFD0FF, dark squares #7D9BF0. These are opaque, so chessground's own translucent `last-move` overlay is switched off; instead the two squares get `highlight.custom` classes `kb-last--light` or `kb-last--dark`, computed from the square key (a1 is dark), and the CSS paints the matching colour.
-- Only `chessground.base.css` is imported. The cburnett piece set and the brown board CSS are not shipped (checked: the built `dist/` has no cburnett data URIs).
+- The board is `@lichess-org/chessground` 10 (the maintained successor of the deprecated `chessground` package). Only `chessground.base.css` is imported. The cburnett piece set and the brown board CSS are not shipped (checked: the built `dist/` has no cburnett data URIs).
 
 ## Fonts
 
@@ -76,12 +76,12 @@ Chessnut by Alexis Luengas, Apache 2.0, unmodified, in `web/public/pieces/` (`wK
 
 - Stockfish 19 from the `stockfish` npm package (nmrugg/stockfish.js, licence GPL-3.0, compatible with this project), **lite single-threaded** build (`stockfish-19-lite-single.js` + `.wasm`, about 1.9MB).
 - `web/scripts/copy-engine.mjs` (run by `predev` and `prebuild`) copies the worker script, its `.wasm` and the GPL text (`COPYING.txt`) to `web/public/engine/`, which is gitignored. The worker loads the `.wasm` from next to itself.
-- Single-threaded means no `SharedArrayBuffer`, so the host needs no COOP/COEP headers. `web/vercel.json` only sets cache headers and `application/wasm` for the engine.
+- Single-threaded means no `SharedArrayBuffer`, so the host needs no COOP/COEP headers. `web/vercel.json` sets cache headers, `application/wasm` for the engine, and the `X-Content-Type-Options` and `Referrer-Policy` security headers.
 - The engine runs `go infinite` on every new position of the selected game, normalised to White's point of view.
 
 ## Not in scope
 
-No animated backgrounds, ink or paint effects. The 3s colour fade is the only page-level motion (plus the short eval bar height transition and chessground's piece slide).
+No animated backgrounds, ink or paint effects. The 3s colour fade is the only page-level motion (plus the short eval bar height transition and chessground's piece slide, which is turned off under `prefers-reduced-motion: reduce`).
 
 ## Code map
 
@@ -90,14 +90,14 @@ No animated backgrounds, ink or paint effects. The 3s colour fade is the only pa
 | `web/index.html` | Page shell, `<title>Kestrel Board</title>`, initial `data-theme` and `kb-preload` |
 | `web/src/main.ts` | Entry: font and CSS imports, wiring of view, theme, engine, Lichess client and app |
 | `web/src/app/live.ts` | Live mode controller: round and game choice (`?round=`, `?game=`, fallbacks, notices), stream updates through `GameStore`, engine requests, clocks tick, kicker text, status line |
-| `web/src/app/follow.ts` | Stream follower with reconnect, exponential backoff and the 60s wait after HTTP 429; `withRetry` for the initial requests |
+| `web/src/app/follow.ts` | Stream follower with reconnect, exponential backoff and the 60s wait after HTTP 429, reconnect after 90s without data; `withRetry` for the initial requests (permanent 4xx errors are not retried) |
 | `web/src/engine/adapter.ts` | `EngineAdapter`: UCI over a Worker from an injected factory, handshake, `analyse` / `stop`, stop to bestmove to new position race, stale info dropped |
 | `web/src/engine/stockfish.ts` | Stockfish worker factory and URL |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish files into `public/engine/` |
 | `web/src/ui/view.ts` | Page layout and rendering of title block, toolbar, the four sections and footer |
 | `web/src/ui/board.ts` | Chessground wrapper and the light/dark last-move highlight |
 | `web/src/ui/evalBar.ts` | Eval bar and its height from win% |
-| `web/src/ui/clock.ts` | Clock formatting and local ticking |
+| `web/src/ui/clock.ts` | Clock formatting and local ticking (live rounds only) |
 | `web/src/ui/moves.ts` | Moves list rendering |
 | `web/src/ui/modeControl.ts` | Colour mode segmented control |
 | `web/src/ui/theme.ts` | `ThemeController`: mode, persistence, `ThemeStabilizer`, `data-theme` on `<html>` |
@@ -106,4 +106,4 @@ No animated backgrounds, ink or paint effects. The 3s colour fade is the only pa
 | `web/src/styles/pieces.css` | Chessnut piece images for chessground |
 | `web/src/lib/` | Eval maths, UCI parsing and command builders, themes and verdicts (pure, contract tested) |
 | `web/src/live/` | Lichess broadcast client, PGN parsing, stream splitting, `GameStore` |
-| `web/vercel.json` | Static Vercel config (root `web`, framework vite, output `dist`, cache headers) |
+| `web/vercel.json` | Static Vercel config (root `web`, framework vite, output `dist`, cache and security headers) |

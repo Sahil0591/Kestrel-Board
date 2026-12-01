@@ -5,7 +5,7 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
-import 'chessground/assets/chessground.base.css';
+import '@lichess-org/chessground/assets/chessground.base.css';
 import './styles/pieces.css';
 import './styles/main.css';
 

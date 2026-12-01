@@ -15,7 +15,7 @@ flowchart TB
     subgraph Web["Web app"]
         BOARD["Board UI<br/>chessground"]
         BAR["Eval bar + graph"]
-        MODES["Mode controller<br/>Training · Review · Live"]
+        MODES["Mode controller<br/>v1: Live · v2: Training, Review"]
         ADAPTER["Engine adapter<br/>UCI over postMessage"]
         WDL["W/D/L chances<br/>v1: estimate from eval<br/>v4: WDL model in browser"]
     end
@@ -25,7 +25,7 @@ flowchart TB
     end
 
     LICHESS["Lichess API"]
-    STORE["localStorage<br/>saved games"]
+    STORE["localStorage<br/>v1: colour mode<br/>v2: saved games"]
 
     MODES --> BOARD
     MODES --> ADAPTER
@@ -47,14 +47,14 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/lib/eval.ts` | Win% curve, flip to White's point of view, score formatting, W/D/L estimate from the eval |
 | `web/src/lib/uci.ts` | Parses engine output lines (`info`, `bestmove`, ...) and builds UCI commands |
 | `web/src/lib/theme.ts` | Theme palette, colour modes, verdict text, anti-flicker theme stabiliser |
-| `web/src/live/client.ts` | Lichess broadcast client: active rounds, round PGN, live PGN stream |
+| `web/src/live/client.ts` | Lichess broadcast client: active and past rounds from one request (`listRounds`), round PGN, live PGN stream with an idle timeout |
 | `web/src/live/stream.ts` | Splits a streamed PGN into complete games across chunk boundaries |
 | `web/src/live/pgn.ts` | Parses a game PGN with chessops: moves, FEN, `[%clk]` clocks |
 | `web/src/live/store.ts` | Keeps the latest state of every game in the round |
 | `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, analyse a FEN, stop, drop stale output |
 | `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
 | `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI |
-| `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped connections) |
+| `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped or idle connections); permanent 4xx errors are not retried |
 | `web/src/ui/` | DOM views: page layout, board (chessground), eval bar, clocks, moves, colour mode control, theme switching |
 | `web/src/styles/` | Page CSS and the Chessnut piece CSS |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish worker, wasm and licence into `web/public/engine/` before dev and build |
@@ -88,7 +88,7 @@ sequenceDiagram
 Notes:
 - The stream is only as live as the official feed; some events delay moves on purpose.
 - Engine scores are from the side to move's view: flip the sign when Black is to move.
-- Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams.
+- Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams. Lichess sends a newline keep-alive after 60 s of silence, so a stream that receives nothing for 90 s is treated as dead and reconnected with backoff. An unknown or missing round (HTTP 4xx other than 429) is not retried: the app falls back to the first active round, else the latest past one, and says so.
 
 ## 3. Training mode (play the bot)
 

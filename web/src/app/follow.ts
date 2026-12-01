@@ -33,6 +33,16 @@ export function isRateLimited(err: unknown): boolean {
   return err instanceof Error && /\b429\b/.test(err.message);
 }
 
+/**
+ * True for HTTP 4xx errors other than 429 (e.g. 404 for an unknown round):
+ * asking again gives the same answer, so they are not retried.
+ */
+export function isPermanentError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const m = /\bHTTP (4\d\d)\b/.exec(err.message);
+  return m !== null && m[1] !== '429';
+}
+
 /** Delay before retry number `attempt` (1-based) after `err`. */
 export function retryDelay(attempt: number, err: unknown): number {
   if (isRateLimited(err)) return RATE_LIMIT_MS * Math.min(4, Math.max(1, attempt));
@@ -87,7 +97,10 @@ export async function followRound(options: FollowOptions, signal: AbortSignal): 
   }
 }
 
-/** Runs `task`, retrying with the same backoff until it succeeds or `signal` aborts. */
+/**
+ * Runs `task`, retrying with the same backoff until it succeeds or `signal`
+ * aborts. Permanent errors (see `isPermanentError`) are rethrown at once.
+ */
 export async function withRetry<T>(
   task: () => Promise<T>,
   signal: AbortSignal,
@@ -99,6 +112,7 @@ export async function withRetry<T>(
       return await task();
     } catch (err) {
       if (signal.aborted) return undefined;
+      if (isPermanentError(err)) throw err;
       const delayMs = retryDelay(attempt, err);
       onRetry(delayMs, err);
       await sleep(delayMs, signal);

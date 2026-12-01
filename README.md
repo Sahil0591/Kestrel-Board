@@ -52,7 +52,7 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 |---|---|
 | Engine | Rust (native for testing, WASM for the web) |
 | Training | Python, PyTorch / bullet, CUDA |
-| Web app | TypeScript (strict), Vite, Vitest, chessground, chessops |
+| Web app | TypeScript (strict), Vite, Vitest, chessground (`@lichess-org/chessground` 10), chessops |
 | Analysis engine (v1) | Stockfish 19 lite, single-threaded WASM in a Web Worker |
 | Live data | Lichess broadcast API |
 | Hosting | Vercel (static) |
