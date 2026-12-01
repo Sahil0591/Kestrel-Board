@@ -21,22 +21,32 @@ expect() {
   fi
 }
 
-long="feat: $(printf 'a%.0s' $(seq 1 70))"
+long="feat: A$(printf 'a%.0s' $(seq 1 70))"
 
-expect good "simple feat" "feat: add eval bar"
-expect good "scoped fix" "fix(web): handle empty pgn"
-expect good "body present" $'chore: scaffold monorepo, tooling and CI\n\nSets up hooks, CI and the web, engine and training skeletons.'
-expect good "comment lines ignored" $'feat: add x\n# Please enter the commit message\n# Co-authored-by: ignored'
-expect bad "no type" "add eval bar"
-expect bad "uppercase type" "Feat: x"
-expect bad "uppercase description" "feat: Add x"
-expect bad "trailing full stop" "feat: add x."
+expect good "simple feat" "feat: Add eval bar"
+expect good "scoped fix" "fix(web): Handle empty pgn"
+expect good "body present" $'chore: Scaffold monorepo, tooling and CI
+
+Sets up hooks, CI and the web, engine and training skeletons.'
+expect good "comment lines ignored" $'feat: Add x
+# Please enter the commit message
+# Co-authored-by: ignored'
+expect bad "no type" "Add eval bar"
+expect bad "uppercase type" "Feat: X"
+expect bad "lowercase description" "feat: add x"
+expect bad "trailing full stop" "feat: Add x."
 expect bad "subject too long" "$long"
-expect bad "unknown type" "wip: x"
-expect bad "co-authored-by trailer" $'feat: add x\n\nCo-authored-by: A <a@b.c>'
-expect bad "CO-AUTHORED-BY upper" $'feat: add x\n\nCO-AUTHORED-BY: A <a@b.c>'
-expect bad "generated with footer" $'feat: add x\n\nGenerated with Claude Code'
-expect bad "em-dash in body" "feat: add x ${DASH} y"
+expect bad "unknown type" "wip: X"
+expect bad "co-authored-by trailer" $'feat: Add x
+
+Co-authored-by: A <a@b.c>'
+expect bad "CO-AUTHORED-BY upper" $'feat: Add x
+
+CO-AUTHORED-BY: A <a@b.c>'
+expect bad "generated with footer" $'feat: Add x
+
+Generated with Claude Code'
+expect bad "em-dash in body" "feat: Add x ${DASH} y"
 
 # no-emdash.sh
 printf 'clean text\n' >"$tmp/clean.txt"

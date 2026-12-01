@@ -21,7 +21,7 @@ These rules apply to every change in this repository, whether made by a person o
 
 ## Commits
 
-- **Conventional style:** `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`, `perf:`. Optional scope: `feat(web): ...`. Lowercase, imperative, no trailing full stop, subject under 72 characters.
+- **Conventional style:** `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`, `perf:`. Optional scope: `feat(web): ...`. The type and scope are lowercase; the description starts with a capital letter and is imperative, e.g. `feat: Add live mode`, `fix(web): Handle empty PGN`. No trailing full stop, subject under 72 characters.
 - **Few commits.** Commit one complete, working, tested unit of work at a time, never every small edit.
 - **No co-author or attribution lines of any kind.** No `Co-authored-by:`, no "Generated with" footers, no tool or agent signatures. If a tool adds these by default, turn that off or strip them before committing.
 - Only commit when every check and test passes (`bash scripts/check-all.sh`).

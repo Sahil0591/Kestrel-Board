@@ -24,8 +24,8 @@ if [[ ! "$subject" =~ $re ]]; then
   errors+=("Subject must look like 'type(scope): description' with type one of feat, fix, docs, test, refactor, chore, ci, perf.")
 else
   desc="${BASH_REMATCH[3]}"
-  if [[ "$desc" =~ ^[[:upper:]] ]]; then
-    errors+=("Description must start with a lowercase letter.")
+  if [[ ! "$desc" =~ ^[[:upper:]] ]]; then
+    errors+=("Description must start with a capital letter, e.g. 'feat: Add eval bar'.")
   fi
 fi
 if [ "${#subject}" -ge 72 ]; then
