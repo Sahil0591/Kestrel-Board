@@ -148,4 +148,14 @@ flowchart TB
     SEARCH -->|info / bestmove| UCI
 ```
 
+Source layout in `engine/src/` (placeholders until v2, each documented with the version that fills it in):
+
+| Module | Diagram box |
+|---|---|
+| `uci.rs` | UCI loop (answers `uci`, `isready`, `quit` today) |
+| `board/mod.rs`, `board/zobrist.rs` | Board, bitboards + Zobrist hash |
+| `movegen.rs` | Move generation |
+| `search/mod.rs`, `search/alphabeta.rs`, `search/ordering.rs`, `search/tt.rs`, `search/qsearch.rs` | Search, alpha-beta, move ordering, transposition table, quiescence |
+| `eval/mod.rs`, `eval/hce.rs`, `eval/nnue.rs` | Evaluation, hand-crafted (v2), NNUE (v3) |
+
 Move generation is verified with **perft** against published node counts before anything else is built on top of it.

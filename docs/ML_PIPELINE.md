@@ -63,7 +63,17 @@ flowchart LR
 - **Labels:** the actual results of millions of rated games.
 - **Why it matters:** +0.8 from an engine can still be a likely draw between two GMs, and the picture changes when someone is short of time.
 
-## 5. What gets measured
+## 5. Code layout
+
+The Python package `kestrel_training` in `training/src/` is a skeleton until v3; the modules exist with docstrings only and no PyTorch dependency yet.
+
+| Module | Stage |
+|---|---|
+| `dataset/extract.py`, `dataset/filter.py`, `dataset/label.py` | Building the dataset (section 1) |
+| `nnue.py` | NNUE network and training (section 2, v3) |
+| `wdl.py` | WDL predictor (section 4, v4) |
+
+## 6. What gets measured
 
 | Model | Metric |
 |---|---|
