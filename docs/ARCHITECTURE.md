@@ -39,6 +39,19 @@ flowchart TB
 
 The engine runs inside a **Web Worker** so long searches never freeze the page.
 
+### Web app code map
+
+| Path | What it does |
+|---|---|
+| `web/src/types.ts` | Shared types: engine scores, UCI messages, evaluations, themes, broadcast games and clocks |
+| `web/src/lib/eval.ts` | Win% curve, flip to White's point of view, score formatting, W/D/L estimate from the eval |
+| `web/src/lib/uci.ts` | Parses engine output lines (`info`, `bestmove`, ...) and builds UCI commands |
+| `web/src/lib/theme.ts` | Theme palette, colour modes, verdict text, anti-flicker theme stabiliser |
+| `web/src/live/client.ts` | Lichess broadcast client: active rounds, round PGN, live PGN stream |
+| `web/src/live/stream.ts` | Splits a streamed PGN into complete games across chunk boundaries |
+| `web/src/live/pgn.ts` | Parses a game PGN with chessops: moves, FEN, `[%clk]` clocks |
+| `web/src/live/store.ts` | Keeps the latest state of every game in the round |
+
 ## 2. Live mode
 
 ```mermaid
@@ -66,6 +79,7 @@ sequenceDiagram
 Notes:
 - The stream is only as live as the official feed; some events delay moves on purpose.
 - Engine scores are from the side to move's view: flip the sign when Black is to move.
+- Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams.
 
 ## 3. Training mode (play the bot)
 

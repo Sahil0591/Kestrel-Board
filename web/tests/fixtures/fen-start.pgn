@@ -1,0 +1,9 @@
+[Event "Kestrel Fixture Endgame"]
+[Round "2.3"]
+[White "Gamma, Gil"]
+[Black "Delta, Dee"]
+[Result "*"]
+[SetUp "1"]
+[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]
+
+1. e4 { [%clk 0:10:00] } 1... Kd7 { [%clk 45:12] } 2. e5 *
