@@ -1,0 +1,17 @@
+# graphify (local knowledge graph - never commit)
+graphify-out/
+.graphify*
+graphify-out*/
+*.graphify_*
+
+# build and tooling output
+node_modules/
+dist/
+target/
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+coverage/
+.vercel/
+.env*

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Validates a commit message file against the project rules (see AGENTS.md).
+set -euo pipefail
+export LC_ALL=C
+
+msg_file="${1:?usage: commit-msg <message-file>}"
+DASH=$'\xe2\x80\x94'
+
+# Drop git template comment lines.
+mapfile -t lines < <(grep -v '^#' "$msg_file" || true)
+
+# Strip trailing CR in case of CRLF.
+clean=()
+for l in "${lines[@]+"${lines[@]}"}"; do clean+=("${l%$'\r'}"); done
+
+subject=""
+for l in "${clean[@]+"${clean[@]}"}"; do
+  if [ -n "$l" ]; then subject="$l"; break; fi
+done
+
+errors=()
+re='^(feat|fix|docs|test|refactor|chore|ci|perf)(\([a-z0-9._/-]+\))?: (.+)'
+if [[ ! "$subject" =~ $re ]]; then
+  errors+=("Subject must look like 'type(scope): description' with type one of feat, fix, docs, test, refactor, chore, ci, perf.")
+else
+  desc="${BASH_REMATCH[3]}"
+  if [[ "$desc" =~ ^[[:upper:]] ]]; then
+    errors+=("Description must start with a lowercase letter.")
+  fi
+fi
+if [ "${#subject}" -ge 72 ]; then
+  errors+=("Subject must be under 72 characters (is ${#subject}).")
+fi
+if [[ "$subject" == *. ]]; then
+  errors+=("Subject must not end with a full stop.")
+fi
+for l in "${clean[@]+"${clean[@]}"}"; do
+  shopt -s nocasematch
+  if [[ "$l" == *co-authored-by* ]]; then
+    errors+=("No Co-authored-by lines allowed.")
+    shopt -u nocasematch
+    break
+  fi
+  shopt -u nocasematch
+done
+for l in "${clean[@]+"${clean[@]}"}"; do
+  shopt -s nocasematch
+  if [[ "$l" == *"generated with"* ]]; then
+    errors+=("No 'Generated with' attribution lines allowed.")
+    shopt -u nocasematch
+    break
+  fi
+  shopt -u nocasematch
+done
+for l in "${clean[@]+"${clean[@]}"}"; do
+  if [[ "$l" == *"$DASH"* ]]; then
+    errors+=("Message contains an em-dash (U+2014); use a hyphen, colon or comma.")
+    break
+  fi
+done
+
+if [ "${#errors[@]}" -gt 0 ]; then
+  echo "Commit message rejected:" >&2
+  for e in "${errors[@]}"; do echo "  - $e" >&2; done
+  echo "Subject was: $subject" >&2
+  exit 1
+fi

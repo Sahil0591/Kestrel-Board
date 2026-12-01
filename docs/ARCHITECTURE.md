@@ -1,0 +1,137 @@
+# Architecture
+
+Kestrel Board is the web app; Kestrel is its chess engine (Rust crate `kestrel-engine`).
+
+## 1. System overview
+
+The project has three independent parts that only meet through files and a protocol:
+
+- **Engine** (Rust) speaks **UCI**, so any GUI, including this app, can drive it. Stockfish and my engine are interchangeable.
+- **Web app** (TypeScript) never knows which engine it's talking to.
+- **Training** (Python) runs offline and produces weight files the engine loads.
+
+```mermaid
+flowchart TB
+    subgraph Web["Web app"]
+        BOARD["Board UI<br/>chessground"]
+        BAR["Eval bar + graph"]
+        MODES["Mode controller<br/>Training · Review · Live"]
+        ADAPTER["Engine adapter<br/>UCI over postMessage"]
+        WDL["WDL predictor<br/>runs in browser"]
+    end
+
+    subgraph Worker["Web Worker"]
+        ENGINE["Engine WASM<br/>Stockfish → Kestrel"]
+    end
+
+    LICHESS["Lichess API"]
+    STORE["localStorage<br/>saved games"]
+
+    MODES --> BOARD
+    MODES --> ADAPTER
+    ADAPTER <--> ENGINE
+    ADAPTER --> BAR
+    ADAPTER --> WDL
+    WDL --> BAR
+    LICHESS --> MODES
+    MODES <--> STORE
+```
+
+The engine runs inside a **Web Worker** so long searches never freeze the page.
+
+## 2. Live mode
+
+```mermaid
+sequenceDiagram
+    participant L as Lichess broadcast API
+    participant A as Web app
+    participant E as Engine (Web Worker)
+    participant P as WDL predictor
+
+    A->>L: Open PGN stream for the round
+    loop Every move played on the board
+        L-->>A: New move + clocks
+        A->>A: Update board
+        A->>E: stop
+        A->>E: position fen ... / go infinite
+        loop As search deepens
+            E-->>A: info depth N score cp X
+            A->>P: eval + clocks + ratings + material
+            P-->>A: Win / draw / loss %
+            A->>A: Update eval bar
+        end
+    end
+```
+
+Notes:
+- The stream is only as live as the official feed; some events delay moves on purpose.
+- Engine scores are from the side to move's view: flip the sign when Black is to move.
+
+## 3. Training mode (play the bot)
+
+```mermaid
+sequenceDiagram
+    participant U as Player
+    participant A as Web app
+    participant E as Engine
+
+    U->>A: Makes a move
+    A->>E: Evaluate position before and after
+    E-->>A: Scores
+    A->>A: Compute win% drop
+    alt Drop over 20%
+        A-->>U: "Blunder": no best move shown
+    else Drop over 10%
+        A-->>U: "Mistake"
+    else
+        A-->>U: Eval bar updates only
+    end
+    A->>E: go depth N (strength setting)
+    E-->>A: bestmove
+    A-->>U: Bot plays its move
+```
+
+The `pv` line the engine sends is **never shown** in training mode, only the score.
+
+## 4. Post-game review
+
+```mermaid
+flowchart LR
+    G["Finished game"] --> AN["Analyse every position<br/>fixed depth"]
+    AN --> GR["Evaluation graph"]
+    AN --> CL["Classify moves<br/>by win% drop"]
+    CL --> TP["Flag turning points"]
+    TP --> Q{"Player tries<br/>a better move"}
+    Q -->|Found it| OK["Confirm + explain"]
+    Q -->|Gives up| REV["Reveal engine move"]
+```
+
+## 5. Eval bar
+
+Centipawns are mapped to a win percentage so the bar moves smoothly (same curve Lichess uses):
+
+```
+win% = 50 + 50 × (2 / (1 + e^(−0.00368208 × cp)) − 1)
+```
+
+A forced mate fills the bar completely. In v4 the bar can switch to the WDL predictor's output, which accounts for clocks and ratings.
+
+## 6. Engine internals
+
+```mermaid
+flowchart TB
+    UCI["UCI loop<br/>reads commands"] --> POS["Board<br/>bitboards + Zobrist hash"]
+    UCI --> SEARCH["Search<br/>iterative deepening"]
+    SEARCH --> AB["Alpha-beta<br/>+ null move, LMR"]
+    AB --> ORD["Move ordering<br/>TT move, captures, killers"]
+    AB --> TT[("Transposition table")]
+    AB --> QS["Quiescence search"]
+    AB --> GEN["Move generation"]
+    QS --> EVAL["Evaluation"]
+    EVAL --> HCE["v2: hand-crafted<br/>material + PSTs"]
+    EVAL --> NNUE["v3: NNUE<br/>incremental accumulator"]
+    GEN --> POS
+    SEARCH -->|info / bestmove| UCI
+```
+
+Move generation is verified with **perft** against published node counts before anything else is built on top of it.

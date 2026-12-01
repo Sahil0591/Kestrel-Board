@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+bash scripts/checks/no-emdash.sh --staged
+
+staged=()
+while IFS= read -r f; do staged+=("$f"); done < <(git diff --cached --name-only --diff-filter=ACMR)
+
+has_rs=0
+web_files=()
+for f in "${staged[@]+"${staged[@]}"}"; do
+  case "$f" in
+    *.rs) has_rs=1 ;;
+    web/public/pieces/*) ;;
+    web/*.ts | web/*.js | web/*.json | web/*.css | web/*.html | web/*.md)
+      case "$f" in web/package-lock.json) ;; *) web_files+=("${f#web/}") ;; esac
+      ;;
+  esac
+done
+
+if [ "$has_rs" -eq 1 ] && [ -f engine/Cargo.toml ]; then
+  (cd engine && cargo fmt --check)
+fi
+
+if [ "${#web_files[@]}" -gt 0 ]; then
+  if [ ! -d web/node_modules ]; then
+    echo "web/node_modules is missing: run 'npm ci' in web first." >&2
+    exit 1
+  fi
+  (
+    cd web
+    ./node_modules/.bin/prettier --check "${web_files[@]}"
+    lintable=()
+    for f in "${web_files[@]}"; do
+      case "$f" in *.ts | *.js) lintable+=("$f") ;; esac
+    done
+    if [ "${#lintable[@]}" -gt 0 ]; then
+      ./node_modules/.bin/eslint "${lintable[@]}"
+    fi
+  )
+fi
