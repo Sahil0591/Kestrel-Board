@@ -2,7 +2,9 @@
 
 **Kestrel Board** is a chess engine written in Rust with a self-trained NNUE evaluation, plus a browser app for playing, learning and following official games live, all running client-side, with no backend.
 
-> **Status:** v1 built (live mode on Stockfish), awaiting first deploy · **Current milestone:** v1 (live mode on Stockfish)
+**Live demo:** https://kestrelboard.vercel.app
+
+> **Status:** v1 live (live mode on Stockfish) · **Next milestone:** v2 (Kestrel engine, training and review)
 
 ## Names
 
