@@ -20,5 +20,6 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 
 | Date | Change | New (bench) | Old (bench) | Bounds | Games | W / D / L | Elo +/- | nElo +/- | LLR | Result |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-02 | Keep the TT move at fail-low nodes (review fix 1) | `5f893a1` (11520015) | v2 `02e172e` (14124800) | [0, 10] | 950 | 389 / 268 / 293 | +35.2 +/- 18.2 | +43.0 +/- 22.1 | 2.97 | passed |
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

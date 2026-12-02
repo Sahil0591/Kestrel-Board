@@ -264,7 +264,14 @@ impl Searcher {
         } else {
             Bound::Upper
         };
-        self.tt.store(hash, best_move, best, depth, bound, ply);
+        // At a fail-low node no move is really best: store none, so the table keeps the move
+        // from an earlier visit of this position.
+        let tt_store_move = if bound == Bound::Upper {
+            Move::NULL
+        } else {
+            best_move
+        };
+        self.tt.store(hash, tt_store_move, best, depth, bound, ply);
         best
     }
 
@@ -289,5 +296,33 @@ impl Searcher {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::Square;
+
+    #[test]
+    fn fail_low_store_keeps_the_tt_move() {
+        let mut searcher = Searcher::new(1);
+        let mut b = Board::startpos();
+        let hash = b.hash();
+        // A marker move that no search of this position can choose (e2 is occupied).
+        let marker = Move::new(Square::E1, Square::E2, Move::QUIET);
+        searcher.tt.store(hash, marker, 0, 0, Bound::Lower, 0);
+        let stop = AtomicBool::new(false);
+        // Every move fails low against a window far above any real score.
+        let alpha = 5_000;
+        let score = searcher.negamax(&mut b, 2, 1, alpha, alpha + 1, &stop, false);
+        assert!(score <= alpha);
+        let e = searcher.tt.probe(hash, 1).unwrap();
+        assert_eq!(e.bound, Bound::Upper);
+        assert_eq!(e.depth, 2);
+        assert_eq!(
+            e.mv, marker,
+            "an upper-bound store must not replace the TT move"
+        );
     }
 }
