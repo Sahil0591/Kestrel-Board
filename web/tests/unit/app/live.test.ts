@@ -2,7 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixture } from '../../fixtures/load';
 import { LiveApp, kickerText, pickGame, siteText, type LiveClient } from '../../../src/app/live';
-import { BroadcastClient, parseGame, parseRoundPgn } from '../../../src/live';
+import {
+  BroadcastClient,
+  parseGame,
+  parseRoundPgn,
+  positionKey,
+  type ThinkTime,
+} from '../../../src/live';
 import type { InfoListener } from '../../../src/engine';
 import { ThemeController } from '../../../src/ui/theme';
 import { LiveView } from '../../../src/ui/view';
@@ -52,6 +58,7 @@ function makeClient(overrides: Partial<LiveClient> = {}) {
   const client: LiveClient = {
     listRounds: vi.fn(() => Promise.resolve({ active: [ROUND], past: [] })),
     fetchRoundGames: vi.fn(() => Promise.resolve(games)),
+    fetchThinkTimes: vi.fn(() => Promise.resolve(new Map<string, ThinkTime>())),
     streamRound: vi.fn(
       (_id: string, onGame: (g: BroadcastGame) => void, signal?: AbortSignal) =>
         new Promise<void>((resolve) => {
@@ -295,6 +302,54 @@ describe('LiveApp: reviewer fixes', () => {
     await live.start();
     expect(live.selectedRound?.id).toBe('past1');
     expect(text('.notice')).toMatch(/bogus.*not found/i);
+  });
+
+  it('counts a clock from when the move was played, not from when the page opened', async () => {
+    // Black has been thinking for 16 minutes when the page is (re)loaded.
+    const think = new Map([['gameBBBB', { position: positionKey(gameB.fen), seconds: 16 * 60 }]]);
+    const { client } = makeClient({ fetchThinkTimes: vi.fn(() => Promise.resolve(think)) });
+    const { app: live } = start(client);
+    await live.start();
+    expect(text('.player--black .player__clock')).toBe('1:10:00');
+    expect(text('.player--white .player__clock')).toBe('1:25:00');
+    vi.advanceTimersByTime(2000);
+    expect(text('.player--black .player__clock')).toBe('1:09:58');
+  });
+
+  it('ignores a think time taken in another position', async () => {
+    const think = new Map([['gameBBBB', { position: positionKey(games[0]!.fen), seconds: 600 }]]);
+    const { client } = makeClient({ fetchThinkTimes: vi.fn(() => Promise.resolve(think)) });
+    const { app: live } = start(client);
+    await live.start();
+    expect(text('.player--black .player__clock')).toBe('1:26:00');
+  });
+
+  it('shows clocks when think times cannot be loaded', async () => {
+    const { client } = makeClient({
+      fetchThinkTimes: vi.fn(() => Promise.reject(new Error('HTTP 429'))),
+    });
+    const { app: live } = start(client);
+    await live.start();
+    expect(live.selectedGameId).toBe('gameBBBB');
+    expect(text('.player--black .player__clock')).toBe('1:26:00');
+  });
+
+  it('keeps counting down across game switches and re-sent PGNs', async () => {
+    const { client, push } = makeClient();
+    const { app: live } = start(client);
+    await live.start();
+    vi.advanceTimersByTime(10_000);
+    live.selectGame('gameDDDD');
+    live.selectGame('gameBBBB');
+    expect(text('.player--black .player__clock')).toBe('1:25:50');
+    // The stream re-sends the unchanged game when it (re)connects.
+    push({ ...gameB, headers: { ...gameB.headers, Annotator: 'x' } });
+    expect(text('.player--black .player__clock')).toBe('1:25:50');
+    // A new move starts the other clock from now.
+    if (!gameBNext) throw new Error('bad PGN');
+    push(gameBNext);
+    vi.advanceTimersByTime(3000);
+    expect(text('.player--white .player__clock')).toBe('1:24:57');
   });
 
   it('does not tick clocks of unfinished games in a round that is not live', async () => {

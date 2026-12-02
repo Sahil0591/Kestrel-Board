@@ -5,6 +5,8 @@
 // - GET /api/broadcast/top                          JSON { active[], upcoming[], past{} },
 //   each entry { tour, round, group? }. Only page 1 has `active`.
 // - GET /api/broadcast/round/{roundId}.pgn          all games of a round as PGN.
+// - GET /api/broadcast/-/-/{roundId}               JSON { round, tour, games[] }; each
+//   ongoing game has `thinkTime`, the seconds the side to move has been thinking.
 // - GET /api/stream/broadcast/round/{roundId}.pgn   sends every game of the round, then
 //   the full PGN of a game again each time it changes. Never ends while the round is live.
 //   When nothing changes for 60 s Lichess sends a single "\n" as a keep-alive
@@ -87,6 +89,18 @@ function toRounds(list: unknown): BroadcastRound[] {
     .filter((r): r is BroadcastRound => r !== null);
 }
 
+/** How long the side to move has been thinking, and in which position. */
+export interface ThinkTime {
+  /** Board and side to move: the first two FEN fields. */
+  position: string;
+  seconds: number;
+}
+
+/** The first two FEN fields, which name the position a think time belongs to. */
+export function positionKey(fen: string): string {
+  return fen.split(' ').slice(0, 2).join(' ');
+}
+
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
@@ -135,6 +149,27 @@ export class BroadcastClient {
   async fetchRoundGames(roundId: string): Promise<BroadcastGame[]> {
     const res = await this.get(`/api/broadcast/round/${encodeURIComponent(roundId)}.pgn`);
     return parseRoundPgn(await res.text());
+  }
+
+  /**
+   * Think time of each ongoing game, by game id. The PGN `%clk` is the time
+   * left after a player's last move, so this is what lets a page opened
+   * mid-move show the clock as it really stands.
+   */
+  async fetchThinkTimes(roundId: string): Promise<Map<string, ThinkTime>> {
+    const res = await this.get(`/api/broadcast/-/-/${encodeURIComponent(roundId)}`);
+    const body = (await res.json()) as { games?: unknown };
+    const out = new Map<string, ThinkTime>();
+    if (!Array.isArray(body.games)) return out;
+    for (const g of body.games as Array<{ id?: unknown; fen?: unknown; thinkTime?: unknown }>) {
+      const id = str(g?.id);
+      const fen = str(g?.fen);
+      const seconds = num(g?.thinkTime);
+      if (id && fen && seconds !== undefined && seconds >= 0) {
+        out.set(id, { position: positionKey(fen), seconds });
+      }
+    }
+    return out;
   }
 
   /**
