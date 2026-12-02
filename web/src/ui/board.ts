@@ -1,11 +1,14 @@
-// The board: chessground in view-only mode, white at the bottom. The last-move
+// The board: chessground, view only in Live and movable in Play and Review.
+// Drawing (arrows, circles) and the check highlight are always off. The last-move
 // highlight uses opaque colours, so instead of chessground's translucent
 // `last-move` overlay each highlighted square gets a class saying whether it
 // is a light or a dark square, and the CSS paints the matching colour.
 
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
+import type { Config } from '@lichess-org/chessground/config';
 import type { Key } from '@lichess-org/chessground/types';
+import type { Color } from '../types';
 
 /** True for dark squares (a1 is dark). */
 export function isDarkSquare(key: string): boolean {
@@ -42,15 +45,24 @@ export function prefersReducedMotion(): boolean {
   }
 }
 
+export interface BoardOptions {
+  /**
+   * Called when the user moves a piece (only on a movable board). The board
+   * already shows the move; the caller sets the next position.
+   */
+  onMove?: (orig: string, dest: string) => void;
+}
+
 export class Board {
   readonly el: HTMLElement;
   private readonly cg: Api;
   private readonly observer: ResizeObserver | null = null;
 
-  constructor() {
+  /** View only without `onMove`; movable (for the side given to `setMovable`) with it. */
+  constructor(options: BoardOptions = {}) {
     this.el = document.createElement('div');
     this.el.className = 'board';
-    this.cg = Chessground(this.el, {
+    const config: Config = {
       orientation: 'white',
       viewOnly: true,
       coordinates: false,
@@ -58,7 +70,21 @@ export class Board {
       animation: { enabled: !prefersReducedMotion(), duration: 150 },
       highlight: { lastMove: false, check: false },
       drawable: { enabled: false, visible: false },
-    });
+    };
+    const onMove = options.onMove;
+    if (onMove) {
+      config.viewOnly = false;
+      // No destination dots and no premoves: the only highlighted squares are the last move.
+      config.movable = {
+        free: false,
+        color: undefined,
+        showDests: false,
+        events: { after: (orig, dest) => onMove(orig, dest) },
+      };
+      config.premovable = { enabled: false };
+      config.draggable = { showGhost: false };
+    }
+    this.cg = Chessground(this.el, config);
     if (typeof ResizeObserver !== 'undefined') {
       this.observer = new ResizeObserver(() => this.cg.redrawAll());
       this.observer.observe(this.el);
@@ -70,6 +96,21 @@ export class Board {
       fen,
       lastMove: undefined,
       highlight: { lastMove: false, custom: lastMoveClasses(lastMove) },
+    });
+  }
+
+  setOrientation(color: Color): void {
+    if (this.cg.state.orientation !== color) this.cg.set({ orientation: color });
+  }
+
+  /**
+   * Lets `color` move with the given legal destinations (chessground format);
+   * undefined freezes the board.
+   */
+  setMovable(color: Color | undefined, dests: Map<string, string[]> = new Map()): void {
+    this.cg.set({
+      turnColor: color ?? this.cg.state.turnColor,
+      movable: { color, dests: color ? (dests as Map<Key, Key[]>) : new Map() },
     });
   }
 }

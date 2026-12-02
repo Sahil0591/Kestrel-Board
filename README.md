@@ -4,7 +4,7 @@
 
 **Live demo:** https://kestrelboard.vercel.app
 
-> **Status:** v1 live (live mode on Stockfish) · **Next milestone:** v2 (Kestrel engine, training and review)
+> **Status:** v1 live (live mode on Stockfish) · **In progress:** v2 (Kestrel engine, Play and Review modes; Play and Review run on Stockfish until Kestrel ships in the browser)
 
 ## Names
 
@@ -18,9 +18,9 @@
 
 | Mode | What you get |
 |---|---|
-| **Training** | Play the bot at an adjustable strength. A live eval bar and mistake alerts show *who's winning*, never *what to play*. |
-| **Post-game review** | Evaluation graph of the whole game, turning points flagged. You find the better move yourself before it's revealed. |
-| **Live** | Follow official games (e.g. the World Championship) via the Lichess broadcast API, with a live eval bar, win/draw/loss chances and clocks. |
+| **Play** (`#/play`) | Play the bot at strength 1 to 8. A live eval bar and mistake alerts show *who's winning*, never *what to play*. |
+| **Review** (`#/review`) | Evaluation graph of the whole game, turning points flagged. You find the better move yourself before it's revealed. Load your last Play game or paste a PGN. |
+| **Live** (`#/live`, default) | Follow official games (e.g. the World Championship) via the Lichess broadcast API, with a live eval bar, win/draw/loss chances and clocks. |
 
 ## Architecture at a glance
 

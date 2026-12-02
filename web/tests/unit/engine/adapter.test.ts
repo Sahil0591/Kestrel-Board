@@ -224,3 +224,148 @@ describe('EngineAdapter search', () => {
     expect(worker.sent).toEqual(['uci']);
   });
 });
+
+describe('EngineAdapter limited search', () => {
+  it('sends go with the limits and reports bestmove', () => {
+    const { worker, engine } = setup();
+    const onInfo = vi.fn();
+    const onBest = vi.fn();
+    engine.search(START, { depth: 8, movetime: 1000 }, onInfo, onBest);
+    worker.handshake();
+    expect(worker.sent.slice(-2)).toEqual([`position fen ${START}`, 'go depth 8 movetime 1000']);
+    worker.emit('info depth 8 score cp 25 pv e2e4 e7e5', 'bestmove e2e4 ponder e7e5');
+    expect(onInfo).toHaveBeenCalledTimes(1);
+    expect(onBest).toHaveBeenCalledWith('e2e4');
+    expect(engine.isSearching).toBe(false);
+  });
+
+  it('builds go nodes and go movetime alone', () => {
+    const { worker, engine } = setup();
+    engine.search(START, { nodes: 5000 }, vi.fn());
+    worker.handshake();
+    expect(worker.sent.at(-1)).toBe('go nodes 5000');
+    worker.emit('bestmove e2e4');
+    engine.search(AFTER_E4, { movetime: 200 }, vi.fn());
+    expect(worker.sent.at(-1)).toBe('go movetime 200');
+  });
+
+  it('replaces a running search with stop and drops its bestmove and info', () => {
+    const { worker, engine } = setup();
+    const firstBest = vi.fn();
+    const secondInfo = vi.fn();
+    const secondBest = vi.fn();
+    engine.search(START, { depth: 20 }, vi.fn(), firstBest);
+    worker.handshake();
+    worker.sent = [];
+    engine.search(AFTER_E4, { depth: 5 }, secondInfo, secondBest);
+    expect(worker.sent).toEqual(['stop']);
+    worker.emit('info depth 9 score cp 30 pv e2e4', 'bestmove e2e4');
+    expect(firstBest).not.toHaveBeenCalled();
+    expect(secondInfo).not.toHaveBeenCalled();
+    expect(worker.sent).toEqual(['stop', `position fen ${AFTER_E4}`, 'go depth 5']);
+    worker.emit('info depth 5 score cp -20 pv e7e5', 'bestmove e7e5');
+    expect(secondInfo).toHaveBeenCalledTimes(1);
+    expect(secondBest).toHaveBeenCalledWith('e7e5');
+  });
+
+  it('can start the next search from the bestmove callback', () => {
+    const { worker, engine } = setup();
+    const second = vi.fn();
+    engine.search(START, { depth: 1 }, vi.fn(), () =>
+      engine.search(AFTER_E4, { depth: 1 }, second),
+    );
+    worker.handshake();
+    worker.sent = [];
+    worker.emit('bestmove e2e4');
+    expect(worker.sent).toEqual([`position fen ${AFTER_E4}`, 'go depth 1']);
+  });
+});
+
+describe('EngineAdapter options and new games', () => {
+  it('sends options set before the handshake with the constructor options', () => {
+    const { worker, engine } = setup({ options: { Hash: 16 } });
+    engine.setOption('Skill Level', 5);
+    expect(worker.sent).toEqual(['uci']);
+    worker.emit('uciok');
+    expect(worker.sent).toEqual([
+      'uci',
+      'setoption name Hash value 16',
+      'setoption name Skill Level value 5',
+      'isready',
+    ]);
+  });
+
+  it('sends an option at once when idle and waits for readyok before the next go', () => {
+    const { worker, engine } = setup();
+    engine.init().catch(() => undefined);
+    worker.handshake();
+    worker.sent = [];
+    engine.setOption('Skill Level', 2);
+    expect(worker.sent).toEqual(['setoption name Skill Level value 2', 'isready']);
+    engine.search(START, { movetime: 200 }, vi.fn());
+    expect(worker.sent).toHaveLength(2);
+    worker.emit('readyok');
+    expect(worker.sent.slice(2)).toEqual([`position fen ${START}`, 'go movetime 200']);
+  });
+
+  it('queues an option behind a running search without stopping it', () => {
+    const { worker, engine } = setup();
+    const onBest = vi.fn();
+    engine.search(START, { movetime: 500 }, vi.fn(), onBest);
+    worker.handshake();
+    worker.sent = [];
+    engine.setOption('Skill Level', 20);
+    engine.newGame();
+    expect(worker.sent).toEqual([]);
+    engine.search(AFTER_E4, { movetime: 500 }, vi.fn());
+    expect(worker.sent).toEqual(['stop']);
+    worker.emit('bestmove e2e4');
+    expect(onBest).not.toHaveBeenCalled();
+    expect(worker.sent).toEqual([
+      'stop',
+      'setoption name Skill Level value 20',
+      'ucinewgame',
+      'isready',
+    ]);
+    worker.emit('readyok');
+    expect(worker.sent.slice(4)).toEqual([`position fen ${AFTER_E4}`, 'go movetime 500']);
+  });
+
+  it('flushes options after a search that finished by itself', () => {
+    const { worker, engine } = setup();
+    engine.search(START, { depth: 3 }, vi.fn());
+    worker.handshake();
+    engine.setOption('Skill Level', 0);
+    worker.sent = [];
+    worker.emit('bestmove e2e4');
+    expect(worker.sent).toEqual(['setoption name Skill Level value 0', 'isready']);
+    worker.emit('readyok');
+    // A stray readyok while nothing waits changes nothing.
+    worker.emit('readyok');
+    engine.analyse(START, vi.fn());
+    expect(worker.sent.slice(2)).toEqual([`position fen ${START}`, 'go infinite']);
+  });
+
+  it('newGame sends ucinewgame and isready when idle', () => {
+    const { worker, engine } = setup();
+    engine.init().catch(() => undefined);
+    worker.handshake();
+    worker.sent = [];
+    engine.newGame();
+    expect(worker.sent).toEqual(['ucinewgame', 'isready']);
+  });
+
+  it('sends commands that arrive between uciok and readyok', () => {
+    const { worker, engine } = setup();
+    engine.init().catch(() => undefined);
+    worker.emit('uciok');
+    engine.setOption('Skill Level', 3);
+    worker.emit('readyok');
+    expect(worker.sent).toEqual([
+      'uci',
+      'isready',
+      'setoption name Skill Level value 3',
+      'isready',
+    ]);
+  });
+});

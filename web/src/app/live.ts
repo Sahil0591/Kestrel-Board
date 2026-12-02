@@ -103,6 +103,8 @@ export class LiveApp {
   private timer: ReturnType<typeof setInterval> | undefined;
   private streamStatus = 'Loading broadcasts...';
   private engineStatus = 'Engine loading';
+  /** False while another page is shown: the stream stays open, the engine idles. */
+  private active = true;
 
   constructor(deps: LiveAppDeps) {
     this.d = deps;
@@ -174,6 +176,24 @@ export class LiveApp {
     this.streamAbort?.abort();
     if (this.timer !== undefined) clearInterval(this.timer);
     this.d.engine.stop();
+  }
+
+  /**
+   * Called by the app shell when Live is shown or hidden. Hidden: the stream
+   * keeps the games up to date but the engine stops and the theme is left
+   * alone. Shown again: the current game is analysed afresh.
+   */
+  setActive(active: boolean): void {
+    if (this.active === active) return;
+    this.active = active;
+    if (!active) {
+      this.d.engine.stop();
+      this.analysedFen = undefined;
+      return;
+    }
+    this.d.theme.resetScore(this.lastEval?.score ?? null);
+    const game = this.gameId === undefined ? undefined : this.store.get(this.gameId);
+    if (game) this.show(game);
   }
 
   setMode(mode: ColorMode): void {
@@ -249,7 +269,7 @@ export class LiveApp {
     this.gameId = game.id;
     this.analysedFen = undefined;
     this.lastEval = null;
-    this.d.theme.resetScore(null);
+    if (this.active) this.d.theme.resetScore(null);
     this.d.view.setGames(this.store.list(), game.id);
     this.show(game);
     const params = new URLSearchParams(this.d.params);
@@ -283,11 +303,11 @@ export class LiveApp {
     this.ticker.reset(game.clocks, game.turn, game.result, this.now(), roundLive);
     view.setClocks(this.ticker.at(this.now()));
     view.setEvaluation(this.lastEval, game.turn, game.result);
-    if (this.analysedFen === game.fen) return;
+    if (!this.active || this.analysedFen === game.fen) return;
     this.analysedFen = game.fen;
     const id = game.id;
     this.d.engine.analyse(game.fen, (evaluation) => {
-      if (this.gameId !== id) return;
+      if (this.gameId !== id || !this.active) return;
       const current = this.store.get(id) ?? game;
       this.lastEval = evaluation;
       view.setEvaluation(evaluation, current.turn, current.result);
@@ -299,7 +319,7 @@ export class LiveApp {
 
   private tick(): void {
     this.d.view.setClocks(this.ticker.at(this.now()));
-    this.d.theme.tick();
+    if (this.active) this.d.theme.tick();
   }
 
   private renderStatus(): void {
