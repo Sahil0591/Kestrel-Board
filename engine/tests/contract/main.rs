@@ -1,6 +1,8 @@
-//! Contract tests: crate smoke tests, UCI handshake, perft and Zobrist hashing.
+//! Contract tests: crate smoke tests, perft, Zobrist hashing, search and the UCI protocol.
 
 mod perft;
+mod search;
+mod uci_protocol;
 mod zobrist;
 
 use kestrel_engine::{uci, ENGINE_NAME};

@@ -17,6 +17,8 @@ These rules apply to every change in this repository, whether made by a person o
 | Web dev server | `cd web && npm run dev` (copies Stockfish into `web/public/engine/` first) |
 | Web checks | `cd web && npm run lint && npm run typecheck && npm test && npm run build` |
 | Engine checks | `cd engine && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Engine bench (node count for engine commit bodies) | `cd engine && cargo run --release -- bench` (prints `Bench: <number>`) |
+| Engine strength match (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |
 | Training checks | `cd training && pip install -e ".[dev]" && pytest` |
 
 ## Commits
@@ -24,6 +26,7 @@ These rules apply to every change in this repository, whether made by a person o
 - **Conventional style:** `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`, `perf:`. Optional scope: `feat(web): ...`. The type and scope are lowercase; the description starts with a capital letter and is imperative, e.g. `feat: Add live mode`, `fix(web): Handle empty PGN`. No trailing full stop, subject under 72 characters.
 - **Few commits.** Commit one complete, working, tested unit of work at a time, never every small edit.
 - **No co-author or attribution lines of any kind.** No `Co-authored-by:`, no "Generated with" footers, no tool or agent signatures. If a tool adds these by default, turn that off or strip them before committing.
+- **Engine commits** (anything that changes search or evaluation behaviour) put the bench node count in the body as `Bench: <number>` (Stockfish convention), from `cargo run --release -- bench`.
 - Only commit when every check and test passes (`bash scripts/check-all.sh`).
 - Never use `--no-verify` to skip hooks.
 
