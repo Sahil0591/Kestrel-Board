@@ -57,6 +57,9 @@ gantt
 - [x] Compile to WASM, swap out Stockfish (Play runs on Kestrel; Live and Review can switch between Stockfish and Kestrel)
 - [x] Play mode (training): adjustable strength, mistake alerts, no best moves
 - [x] Post-game review: eval graph, turning points, reveal on request
+- [x] Review: best-move arrows on every move (hidden while finding a better move), with an Engine moves On/Off switch (Off, the default, is practice: find a better move without arrows)
+- [x] Review: full game history with every move classified, and who played each move
+- [x] Board coordinates (files below, ranks on the right)
 
 ## v3: Self-trained NNUE
 

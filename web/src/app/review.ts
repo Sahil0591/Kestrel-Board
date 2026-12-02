@@ -1,7 +1,10 @@
 // Review mode: analyses every position of a finished game at a fixed depth,
 // draws White's win% as a graph, lists the turning points (mistakes and
-// blunders) and lets the user look for a better move at each one. The
-// engine's move is revealed only when "Show engine move" is pressed.
+// blunders) and lets the user look for a better move at each one. On every
+// position a green arrow shows the engine's choice instead of the move that
+// led there (none when that move was the engine's). In a turning point's
+// "find a better move" position the arrow stays hidden until the user finds a
+// good move or presses "Show engine move".
 
 import {
   ANALYSIS_DEPTH,
@@ -15,6 +18,7 @@ import { classifyMove, isFoundIt, isTurningPoint, type MoveClass } from '../lib/
 import { whiteWinPercent } from '../lib/eval';
 import { ChessGame } from '../lib/game';
 import { loadLastGame } from '../lib/savedGame';
+import { loadEngineMoves, saveEngineMoves } from '../lib/settings';
 import type { StorageLike } from '../lib/theme';
 import { parseGame } from '../live/pgn';
 import type { Color, GameResult } from '../types';
@@ -113,6 +117,10 @@ export class ReviewPage implements Page {
   private selected: number | null = null;
   private finder: FinderStep = { kind: 'ready' };
   private finderToken = 0;
+  /** "Show engine move" was pressed for the selected turning point. */
+  private revealed = false;
+  /** The Engine moves switch: best-move arrows on the board. */
+  private engineMovesOn: boolean;
   private engineFailed = false;
 
   private readonly onKey = (e: KeyboardEvent): void => this.key(e);
@@ -129,8 +137,38 @@ export class ReviewPage implements Page {
       onMove: (orig, dest) => this.boardMove(orig, dest),
       onShowEngineMove: () => this.showEngineMove(),
       onLoadPgn: (text) => this.loadPgn(text),
+      onEngineMoves: (on) => this.setEngineMoves(on),
     });
+    this.engineMovesOn = loadEngineMoves(deps.storage);
+    this.view.setEngineMovesToggle(this.engineMovesOn);
     this.body = this.view.body;
+    this.render();
+  }
+
+  get engineMoves(): boolean {
+    return this.engineMovesOn;
+  }
+
+  /**
+   * The Engine moves switch picks how a game is reviewed. On (analysis): the
+   * board shows the best-move arrows and "Find a better move" is off, since
+   * the arrows give the answers. Off (practice, the default): no arrows, and
+   * each mistake or blunder can be tried again; "Show engine move" reveals
+   * the answer. Turning it on leaves a running exercise. Stored for the next
+   * visit.
+   */
+  setEngineMoves(on: boolean): void {
+    this.engineMovesOn = on;
+    saveEngineMoves(on, this.d.storage);
+    this.view.setEngineMovesToggle(on);
+    if (on && this.selected !== null) {
+      // Back to the mistake itself, now with its arrow.
+      const ply = this.selected;
+      this.deselect();
+      this.plyValue = ply;
+      this.view.closePromotion();
+      this.applyTheme();
+    }
     this.render();
   }
 
@@ -232,6 +270,7 @@ export class ReviewPage implements Page {
     this.plyValue = 0;
     this.selected = null;
     this.finder = { kind: 'ready' };
+    this.revealed = false;
     this.view.setEngineMove(null);
     this.updateHeadline();
     this.render();
@@ -319,6 +358,7 @@ export class ReviewPage implements Page {
       }
       this.analysis[ply] = result;
       this.renderAnalysis();
+      if (ply === this.plyValue - 1 || ply === this.selected) this.renderArrow();
       if (ply === this.plyValue) this.applyTheme();
     }
     if (this.analysing === generation) this.analysing = null;
@@ -350,10 +390,11 @@ export class ReviewPage implements Page {
   /** Selects the turning point whose move leads to `ply` and shows the position before it. */
   selectTurningPoint(ply: number): void {
     const loaded = this.loaded;
-    if (!loaded || ply < 1 || ply > loaded.game.ply) return;
+    if (!loaded || this.engineMovesOn || ply < 1 || ply > loaded.game.ply) return;
     this.finderToken += 1;
     this.selected = ply;
     this.finder = { kind: 'ready' };
+    this.revealed = false;
     this.view.setEngineMove(null);
     this.view.closePromotion();
     this.plyValue = ply - 1;
@@ -365,6 +406,7 @@ export class ReviewPage implements Page {
     this.finderToken += 1;
     this.selected = null;
     this.finder = { kind: 'ready' };
+    this.revealed = false;
     this.view.setEngineMove(null);
   }
 
@@ -422,6 +464,7 @@ export class ReviewPage implements Page {
     const token = ++this.finderToken;
     this.finder = { kind: 'checking' };
     this.view.board.set(candidate.fen, candidate.uci);
+    this.view.board.setArrow(null);
     this.view.board.setMovable(undefined);
     this.renderFinder();
     const mover = loaded.game.turnAt(ply);
@@ -436,6 +479,7 @@ export class ReviewPage implements Page {
         this.renderFinder();
         return;
       }
+      // A miss leaves the arrow hidden: the user can try again.
       this.finder = { kind: 'missed', san: candidate.san };
       this.renderBoard();
       this.renderFinder();
@@ -448,6 +492,9 @@ export class ReviewPage implements Page {
     const best = this.analysis[this.selected - 1]?.best;
     if (!best) return;
     this.view.setEngineMove(loaded.game.sanOf(best, this.selected - 1) ?? best);
+    this.revealed = true;
+    // Back to the position with the arrow, unless a tried move is still being checked.
+    if (this.finder.kind !== 'checking') this.renderBoard();
   }
 
   // ---------------------------------------------------------------- render
@@ -468,9 +515,6 @@ export class ReviewPage implements Page {
   private render(): void {
     this.renderBoard();
     this.renderAnalysis();
-    const loaded = this.loaded;
-    if (loaded) this.view.setMoves(loaded.game.sanMoves, loaded.game.initialFen, this.plyValue - 1);
-    else this.view.setMoves([], '', -1);
   }
 
   private renderBoard(movable = true): void {
@@ -488,6 +532,28 @@ export class ReviewPage implements Page {
     } else {
       board.setMovable(undefined);
     }
+    this.renderArrow();
+  }
+
+  /** The engine move to draw as an arrow on the board as `renderBoard` shows it, if any. */
+  arrowMove(): string | null {
+    const loaded = this.loaded;
+    if (!loaded) return null;
+    const ply = this.plyValue;
+    if (this.selected !== null && ply === this.selected - 1) {
+      // The "find a better move" position: the turning point's engine move,
+      // only once revealed. While a tried move is on the board, nothing.
+      if (this.finder.kind === 'checking' || !this.revealed) return null;
+      return this.analysis[ply]?.best ?? null;
+    }
+    if (ply === 0 || !this.engineMovesOn) return null;
+    const best = this.analysis[ply - 1]?.best ?? null;
+    return best === loaded.game.uciMoves[ply - 1] ? null : best;
+  }
+
+  private renderArrow(): void {
+    if (this.finder.kind === 'checking') return;
+    this.view.board.setArrow(this.arrowMove());
   }
 
   private renderAnalysis(): void {
@@ -496,7 +562,8 @@ export class ReviewPage implements Page {
       this.view.setStatus('No game loaded. Finish a game in Play or paste a PGN below.');
       this.view.setGraph({ values: [undefined], turningPoints: [], current: 0 });
       this.view.setPosition('', null);
-      this.view.setTurningPoints([], 'No game loaded.');
+      this.view.setPlayers(null, null);
+      this.view.setHistory([], null, '', 'No game loaded.');
       this.renderFinder();
       return;
     }
@@ -514,17 +581,33 @@ export class ReviewPage implements Page {
       this.plyValue === 0 || san === undefined
         ? 'Start position'
         : `After ${moveLabel(this.plyValue, san, game.initialFen)}`;
-    this.view.setPosition(label, this.analysis[this.plyValue]?.score ?? null);
-    this.view.setTurningPoints(
-      points.map((p) => ({
-        ply: p.ply,
-        move: moveLabel(p.ply, game.sanMoves[p.ply - 1] ?? '', game.initialFen),
-        classification: p.classification,
-        selected: p.ply === this.selected,
-      })),
-      complete
-        ? 'No mistakes or blunders in this game.'
-        : 'Turning points appear as the analysis runs.',
+    const players = { white: loaded.white, black: loaded.black };
+    this.view.setPlayers(players, game.turnAt(this.plyValue));
+    const by = this.plyValue === 0 ? '' : ` (${players[game.turnAt(this.plyValue - 1)]})`;
+    this.view.setPosition(`${label}${by}`, this.analysis[this.plyValue]?.score ?? null);
+    // The highlighted move: the selected mistake while looking for a better
+    // one, else the move that led to the shown position.
+    const currentPly = this.selected ?? this.plyValue;
+    this.view.setHistory(
+      game.sanMoves.map((moveSan, i) => {
+        const ply = i + 1;
+        const before = this.analysis[ply - 1];
+        const after = this.analysis[ply];
+        const mover = game.turnAt(ply - 1);
+        return {
+          ply,
+          san: moveSan,
+          move: moveLabel(ply, moveSan, game.initialFen),
+          mover,
+          classification:
+            before && after ? classifyMove(before.score, after.score, mover).classification : null,
+          current: ply === currentPly,
+          selected: ply === this.selected,
+        };
+      }),
+      players,
+      game.initialFen,
+      'This game has no moves.',
     );
     this.renderFinder();
   }
@@ -536,11 +619,32 @@ export class ReviewPage implements Page {
     else if (this.selected === null) {
       const none = this.analysisComplete && turningPoints(loaded.game, this.analysis).length === 0;
       state = { kind: none ? 'no-turning-points' : 'none' };
+      const point =
+        this.plyValue > 0
+          ? turningPoints(loaded.game, this.analysis).find((p) => p.ply === this.plyValue)
+          : undefined;
+      const info = point && {
+        move: moveLabel(
+          point.ply,
+          loaded.game.sanMoves[point.ply - 1] ?? '',
+          loaded.game.initialFen,
+        ),
+        by: point.mover === 'white' ? loaded.white : loaded.black,
+        classification: point.classification,
+      };
+      if (this.engineMovesOn)
+        state = info ? { kind: 'engine-on', point: info } : { kind: 'engine-on' };
+      else if (point && info && state.kind === 'none')
+        state = { kind: 'retry', ply: point.ply, ...info };
     } else if (this.finder.kind === 'ready') {
       const before = this.analysis[this.selected - 1];
       const san = loaded.game.sanMoves[this.selected - 1] ?? '';
       state = before
-        ? { kind: 'ready', move: moveLabel(this.selected, san, loaded.game.initialFen) }
+        ? {
+            kind: 'ready',
+            move: moveLabel(this.selected, san, loaded.game.initialFen),
+            by: loaded.game.turnAt(this.selected - 1) === 'white' ? loaded.white : loaded.black,
+          }
         : { kind: 'waiting' };
     } else state = this.finder;
     const canReveal = this.selected !== null && !!this.analysis[this.selected - 1]?.best;

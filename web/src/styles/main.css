@@ -243,8 +243,7 @@ a {
 .mode-control__button:focus-visible,
 .segmented__button:focus-visible,
 .button:focus-visible,
-.turning-point:focus-visible,
-.moves__san--button:focus-visible,
+.history__move:focus-visible,
 .pgn-input:focus-visible,
 .toggle input:focus-visible,
 .select:focus-visible,
@@ -270,6 +269,8 @@ a:focus-visible {
 }
 
 .board-column {
+  /* Room outside the board for the coordinates (files below, ranks right). */
+  --coord-gutter: 18px;
   flex: 1 1 520px;
   max-width: 600px;
   min-width: 0;
@@ -281,6 +282,8 @@ a:focus-visible {
   position: relative;
   flex: none;
   width: 12px;
+  /* Ends level with the board, above the file letters. */
+  margin-bottom: var(--coord-gutter, 0);
   background-color: var(--bar-black);
 }
 
@@ -302,7 +305,8 @@ a:focus-visible {
 }
 
 .board {
-  width: 100%;
+  width: calc(100% - var(--coord-gutter, 0px));
+  margin-bottom: var(--coord-gutter, 0);
   aspect-ratio: 1 / 1;
 }
 
@@ -517,18 +521,6 @@ a:focus-visible {
   font-weight: 700;
 }
 
-/* Moves as buttons (Review) */
-
-.moves__san--button {
-  margin: 0;
-  padding: 0 2px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
 /* Controls (Play: Game section; Review: finder and PGN) */
 
 .control-row {
@@ -703,29 +695,135 @@ a:focus-visible {
   stroke-width: 2;
 }
 
-/* Review turning points */
+/* Review game history: a table of move pairs under the board, scrolling
+   inside a fixed height so it never runs far down the page. */
 
-.turning-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* Review: the left column is as tall as the information column, and the
+   game history fills what is left under the board, so its box ends level
+   with the last section on the right. */
+.content--review {
+  align-items: stretch;
+}
+
+.review-left {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 520px;
+  max-width: 600px;
+  min-width: 0;
+}
+
+.review-left > .board-column {
+  flex: none;
+  max-width: none;
+}
+
+.review-left .info-section--history {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 240px;
+  margin-top: 24px;
+}
+
+.info-section--history .section-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.history-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
   border-top: 2px solid var(--ink);
   border-bottom: 2px solid var(--ink);
 }
 
-.turning-list li + li {
+/* Scrollbars in the page colours: thin, square, muted thumb on the track
+   colour (Firefox uses scrollbar-color, Chromium and Safari the pseudo-elements). */
+.history-wrap,
+.pgn-input {
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) var(--track);
+}
+
+.history-wrap::-webkit-scrollbar,
+.pgn-input::-webkit-scrollbar {
+  width: 8px;
+}
+
+.history-wrap::-webkit-scrollbar-track,
+.pgn-input::-webkit-scrollbar-track {
+  background-color: var(--track);
+}
+
+.history-wrap::-webkit-scrollbar-thumb,
+.pgn-input::-webkit-scrollbar-thumb {
+  background-color: var(--muted);
+  border-radius: 0;
+}
+
+.history-wrap::-webkit-scrollbar-thumb:hover,
+.pgn-input::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink);
+}
+
+.history thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--bg);
+}
+
+.history {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.history th,
+.history td {
+  padding: 0;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.history thead th {
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--hair);
+}
+
+.history__player .chip {
+  margin-right: 8px;
+  vertical-align: -1px;
+}
+
+.history tbody tr + tr {
   border-top: 1px solid var(--hair);
 }
 
-.turning-point {
+.history__num {
+  width: 44px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 14px;
+}
+
+.history__move {
   display: flex;
   width: 100%;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
+  gap: 8px;
+  min-height: 32px;
   margin: 0;
-  padding: 10px 0;
+  padding: 4px 8px 4px 0;
   border: 0;
   background: none;
   color: var(--ink);
@@ -734,22 +832,34 @@ a:focus-visible {
   cursor: pointer;
 }
 
-.turning-point__move {
+.history__san {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 700;
 }
 
-.turning-point__class {
-  font-size: 12px;
+.history__class {
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: var(--muted);
 }
 
-.turning-point[aria-pressed='true'] .turning-point__move,
-.turning-point[aria-pressed='true'] .turning-point__class {
+/* Mistakes and blunders stand out: they open "Find a better move". */
+.history__move--flagged .history__class {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.history__move--flagged .history__san {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.history__move[aria-current='true'] .history__san,
+.history__move[aria-current='true'] .history__class {
   color: var(--accent);
 }
 
@@ -799,10 +909,61 @@ a:focus-visible {
   background-color: var(--board-last-dark);
 }
 
+/* Coordinates outside the board, in the gutter the board column leaves:
+   files (a to h) centred under each column, ranks (1 to 8) centred to the
+   right of each row. `.board.cg-wrap` outranks chessground's own coordinate
+   rules (which shift ranks with a transform). */
+.board.cg-wrap coords {
+  position: absolute;
+  display: flex;
+  pointer-events: none;
+  opacity: 1;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+
+.board.cg-wrap coords.ranks {
+  top: 0;
+  left: 100%;
+  width: var(--coord-gutter);
+  height: 100%;
+  flex-flow: column-reverse;
+}
+
+.board.cg-wrap coords.ranks.black {
+  flex-flow: column;
+}
+
+.board.cg-wrap coords.files {
+  top: 100%;
+  left: 0;
+  bottom: auto;
+  width: 100%;
+  height: var(--coord-gutter);
+  flex-flow: row;
+}
+
+.board.cg-wrap coords.files.black {
+  flex-flow: row-reverse;
+}
+
+.board.cg-wrap coords.ranks coord,
+.board.cg-wrap coords.files coord {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  transform: none;
+}
+
 /* ------------------------------------------------------------------ narrow */
 
 @media (max-width: 900px) {
-  .board-column {
+  .board-column,
+  .review-left {
     flex-basis: 100%;
     max-width: 600px;
   }

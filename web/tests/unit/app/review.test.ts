@@ -6,7 +6,14 @@ import { ThemeController } from '../../../src/ui/theme';
 import { LAST_GAME_STORAGE_KEY, type SavedGame } from '../../../src/lib/savedGame';
 import { moveLabel } from '../../../src/ui/reviewView';
 import { ScriptedWorker, type Responder } from '../../fixtures/fakeUci';
-import { hideAll, memoryStorage, startReview, text, titleRecorder } from '../../fixtures/pages';
+import {
+  realDelay,
+  hideAll,
+  memoryStorage,
+  startReview,
+  text,
+  titleRecorder,
+} from '../../fixtures/pages';
 
 const PGN = `[White "Ann"]
 [Black "Bob"]
@@ -67,8 +74,10 @@ describe('Review page', () => {
     expect(text('.graph-status')).toBe('Analysis complete at depth 14.');
     expect(worker.commands('go')).toEqual(Array(5).fill('go depth 14'));
     expect(
-      [...document.querySelectorAll('.turning-point__move')].map((e) => e.textContent),
-    ).toEqual(['2. g4']);
+      [...document.querySelectorAll('.history__move--flagged .history__san')].map(
+        (e) => e.textContent,
+      ),
+    ).toEqual(['g4']);
     expect(document.querySelectorAll('.graph__dot')).toHaveLength(1);
     expect(document.querySelector('.graph__svg')?.getAttribute('role')).toBe('img');
   });
@@ -106,6 +115,130 @@ describe('Review page', () => {
     page.hide();
   });
 
+  it('draws the engine move as an arrow when it differs from the move played', async () => {
+    const { page } = startReview(responder);
+    page.loadPgn(PGN);
+    await flush();
+    // Chessground draws shapes on the next animation frame.
+    const arrows = async () => {
+      await realDelay(40);
+      return page.view.board.el.querySelectorAll('svg line').length;
+    };
+    // Off by default (practice mode): no arrows.
+    page.selectPly(1);
+    expect(page.engineMoves).toBe(false);
+    expect(page.arrowMove()).toBeNull();
+    page.setEngineMoves(true);
+    page.selectPly(0);
+    // Start position: no move to compare with.
+    expect(page.arrowMove()).toBeNull();
+    expect(await arrows()).toBe(0);
+    // After 1. f3 the engine wanted e2e4.
+    page.selectPly(1);
+    expect(page.arrowMove()).toBe('e2e4');
+    expect(await arrows()).toBe(1);
+    // After 2... Qh4# Black played the engine move d8h4: no arrow.
+    page.selectPly(4);
+    expect(page.arrowMove()).toBeNull();
+    expect(await arrows()).toBe(0);
+  });
+
+  it('says who played each move and who is to move', async () => {
+    const { page } = startReview(responder);
+    page.loadPgn(PGN);
+    await flush();
+    const rows = () =>
+      [...document.querySelectorAll('.info-section--players .player')].map((r) => r.textContent);
+    expect(rows()).toEqual(['AnnWHITE · TO MOVE', 'BobBLACK']);
+    page.selectPly(3);
+    expect(rows()).toEqual(['AnnWHITE', 'BobBLACK · TO MOVE']);
+    expect(text('.verdict')).toMatch(/^After 2\. g4 \(Ann\) · /);
+    page.selectPly(4);
+    expect(text('.verdict')).toMatch(/^After 2\.\.\. Qh4# \(Bob\) · /);
+
+    // The history names both players in its header and each move's player.
+    expect([...document.querySelectorAll('.history thead th')].map((e) => e.textContent)).toEqual([
+      '',
+      'Ann',
+      'Bob',
+    ]);
+    expect([...document.querySelectorAll('.history tbody tr')].map((r) => r.textContent)).toEqual([
+      '1.f3Goode5Good',
+      '2.g4BlunderQh4#Good',
+    ]);
+    const point = document.querySelector<HTMLElement>('.history__move--flagged');
+    expect(point?.getAttribute('aria-label')).toBe('2. g4 by Ann, Blunder');
+    // Clicking a blunder shows the position after it, like any other move.
+    point?.click();
+    expect(page.ply).toBe(3);
+    expect(document.querySelector('[aria-current="true"]')?.textContent).toBe('g4Blunder');
+    expect(text('.finder .feedback__label')).toBe('Blunder');
+    expect(text('.finder .feedback__text')).toBe('Ann played 2. g4. Can you find a better move?');
+    // "Find a better move" goes back to the position before it.
+    const retry = [
+      ...document.querySelectorAll<HTMLButtonElement>('.info-section--finder .button'),
+    ].find((b) => b.textContent === 'Find a better move');
+    expect(retry?.hidden).toBe(false);
+    retry?.click();
+    expect(page.ply).toBe(2);
+    expect(retry?.hidden).toBe(true);
+    expect(text('.finder .feedback__text')).toBe(
+      'Ann played 2. g4. Find a better move and play it on the board.',
+    );
+  });
+
+  it('turns the engine arrows off and on with the Engine moves switch, and remembers it', async () => {
+    const storage = memoryStorage();
+    const { page } = startReview(responder, storage);
+    page.loadPgn(PGN);
+    await flush();
+    page.selectPly(1);
+    const control = (value: 'on' | 'off') =>
+      document.querySelector<HTMLButtonElement>(
+        `.info-section--engine-moves .segmented__button[data-value="${value}"]`,
+      );
+    // Off by default.
+    expect(control('off')?.getAttribute('aria-pressed')).toBe('true');
+    expect(page.arrowMove()).toBeNull();
+    control('on')?.click();
+    expect(page.engineMoves).toBe(true);
+    expect(page.arrowMove()).toBe('e2e4');
+    hideAll();
+    const again = startReview(responder, storage);
+    expect(again.page.engineMoves).toBe(true);
+    expect(control('on')?.getAttribute('aria-pressed')).toBe('true');
+    again.page.setEngineMoves(false);
+    again.page.loadPgn(PGN);
+    await flush();
+    again.page.selectPly(1);
+    expect(again.page.arrowMove()).toBeNull();
+  });
+
+  it('turns "Find a better move" off while Engine moves are on', async () => {
+    const { page } = startReview(responder);
+    page.loadPgn(PGN);
+    await flush();
+    page.setEngineMoves(true);
+    page.selectPly(3);
+    expect(text('.finder .feedback__label')).toBe('Blunder');
+    expect(text('.finder .feedback__text')).toBe(
+      "Ann played 2. g4. The arrow shows the engine's best move. Turn Engine moves off to practise finding better moves yourself.",
+    );
+    const retry = [
+      ...document.querySelectorAll<HTMLButtonElement>('.info-section--finder .button'),
+    ].find((b) => b.textContent === 'Find a better move');
+    expect(retry?.hidden).toBe(true);
+    page.selectTurningPoint(3);
+    expect(page.ply).toBe(3);
+    // Turning them on during an exercise goes back to the mistake, with its arrow.
+    page.setEngineMoves(false);
+    page.selectTurningPoint(3);
+    expect(page.ply).toBe(2);
+    page.setEngineMoves(true);
+    expect(page.ply).toBe(3);
+    expect(page.arrowMove()).toBe('e2e4');
+  });
+
   it('serves a game it analysed before from the cache', async () => {
     const first = startReview(responder);
     first.page.loadPgn(PGN);
@@ -137,15 +270,21 @@ describe('Review page', () => {
     expect(page.ply).toBe(4);
     key('Home');
     expect(page.ply).toBe(0);
-    const moves = [...document.querySelectorAll<HTMLButtonElement>('button.moves__san')];
-    expect(moves.map((m) => m.textContent)).toEqual(['f3', 'e5', 'g4', 'Qh4#']);
-    moves[2]?.click();
-    expect(page.ply).toBe(3);
-    expect(document.querySelector('[aria-current="true"]')?.textContent).toBe('g4');
+    const moves = [...document.querySelectorAll<HTMLButtonElement>('button.history__move')];
+    expect(moves.map((m) => m.querySelector('.history__san')?.textContent)).toEqual([
+      'f3',
+      'e5',
+      'g4',
+      'Qh4#',
+    ]);
+    // A move that is not a mistake jumps to the position after it.
+    moves[1]?.click();
+    expect(page.ply).toBe(2);
+    expect(document.querySelector('[aria-current="true"] .history__san')?.textContent).toBe('e5');
     // Typing in the PGN box does not move through the game.
     const box = document.querySelector('textarea');
     box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    expect(page.ply).toBe(3);
+    expect(page.ply).toBe(2);
   });
 
   it('jumps to the ply under a click on the graph', async () => {
