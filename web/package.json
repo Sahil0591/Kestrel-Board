@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "predev": "node scripts/copy-engine.mjs",
+    "predev": "node scripts/copy-engine.mjs && node scripts/build-kestrel.mjs",
     "build": "tsc --noEmit && vite build",
-    "prebuild": "node scripts/copy-engine.mjs",
+    "prebuild": "node scripts/copy-engine.mjs && node scripts/build-kestrel.mjs",
     "preview": "vite preview",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/build-kestrel.mjs",
     "test": "vitest run"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "globals": "^17.15.0",

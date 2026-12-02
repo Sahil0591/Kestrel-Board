@@ -176,6 +176,30 @@ describe('LiveApp', () => {
     expect(text('.player--white .player__clock')).toBe('1:25:00');
   });
 
+  it('switches to another analysis engine and analyses the game again', async () => {
+    const { client } = makeClient();
+    const { app: live, engine } = start(client);
+    await live.start();
+    expect(engine.calls).toHaveLength(1);
+    const next = new FakeEngine();
+    next.name = 'Kestrel';
+    live.setEngine(next);
+    expect(engine.stop).toHaveBeenCalled();
+    expect(next.init).toHaveBeenCalled();
+    expect(next.last.fen).toBe(gameB.fen);
+    // Late output from the old engine is ignored.
+    engine.last.onInfo({
+      score: { kind: 'cp', value: 900 },
+      depth: 30,
+      whiteWinPercent: 95,
+      pv: [],
+    });
+    expect(text('.score')).not.toBe('+9.00');
+    next.last.onInfo({ score: { kind: 'cp', value: 40 }, depth: 7, whiteWinPercent: 54, pv: [] });
+    expect(text('.score')).toBe('+0.40');
+    expect(text('.status')).toContain('Kestrel · depth 7');
+  });
+
   it('follows new moves from the stream', async () => {
     const { client, push } = makeClient();
     const { app: live, engine, view } = start(client);

@@ -8,6 +8,7 @@ export {
   type WorkerFactory,
   type WorkerLike,
 } from './adapter';
+export { KESTREL_WASM_FILE, createKestrelWorker, kestrelWasmUrl } from './kestrel';
 export { STOCKFISH_WORKER_FILE, createStockfishWorker, stockfishWorkerUrl } from './stockfish';
 export {
   ANALYSIS_DEPTH,
@@ -15,6 +16,7 @@ export {
   BOT_LEVELS,
   ENGINE_NAMES,
   PLAY_BOT_ENGINE,
+  PLAY_EVALUATOR_ENGINE,
   botSettings,
   createEngineWorker,
   type BotLevel,

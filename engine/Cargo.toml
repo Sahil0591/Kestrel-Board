@@ -7,6 +7,8 @@ license = "GPL-3.0-or-later"
 
 [lib]
 path = "src/lib.rs"
+# cdylib: the WebAssembly module for the browser (see src/wasm.rs); rlib: the binary and tests.
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "kestrel"

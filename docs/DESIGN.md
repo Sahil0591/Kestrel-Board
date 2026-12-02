@@ -2,7 +2,7 @@
 
 This is the source of truth for the web UI. The code must match it; when the UI changes, update this file in the same commit.
 
-Page title: **Kestrel Board**. Three pages share one title block: **Live** (a Lichess broadcast game analysed in the browser by Stockfish), **Play** (play the bot with an eval bar and feedback on your moves, never the best move) and **Review** (evaluation graph, turning points and "find a better move"). Play and Review run on Stockfish for now; Kestrel replaces it later through `web/src/engine/profiles.ts`.
+Page title: **Kestrel Board**. Three pages share one title block: **Live** (a Lichess broadcast game analysed in the browser), **Play** (play the Kestrel bot with an eval bar and feedback on your moves, never the best move) and **Review** (evaluation graph, turning points and "find a better move"). Play always runs Kestrel; Live and Review analyse with Stockfish by default, or Kestrel through the "Analysis engine" setting (`web/src/engine/profiles.ts`).
 
 ## Navigation
 
@@ -27,8 +27,8 @@ Page title: **Kestrel Board**. Three pages share one title block: **Live** (a Li
 - **56px gap** between the title block and the content. This gap is always larger than any gap between content sections (32px). The rule is enforced by a unit test on `main.css` (`--gap-title` 56px, `--gap-section` 32px, neither redefined in media queries).
 - **Content row:** board column on the left, information column on the right, 48px apart.
   - **Board column:** `flex: 1 1 520px; max-width: 600px`. A 12px-wide vertical eval bar sits on the board's left edge with a 10px gap. Bar colours: black part #111318, white part #E4E8EE; White's share is at the bottom and its height is White's win% from the eval (`whiteWinPercent`, mates are 0 or 100). The height change animates for 0.4s (off under reduced motion).
-  - **Information column:** `flex: 1 1 380px`, four sections stacked with exactly 32px between them. Each section starts with a heading (13px, weight 600, uppercase, letter-spacing 0.08em, muted colour) followed by a 10px gap.
-- **Footer:** a small muted line on every page: "Chessnut pieces by Alexis Luengas (Apache 2.0) · Analysis by Stockfish (GPL-3.0, licence) via stockfish.js; Play and Review use Stockfish for now · Live games from the Lichess broadcast API · Source" with links to stockfishchess.org, the shipped GPL text (`/engine/COPYING.txt`) and the GitHub repository.
+  - **Information column:** `flex: 1 1 380px`, sections stacked with exactly 32px between them (Live: the four below plus "Analysis engine"). Each section starts with a heading (13px, weight 600, uppercase, letter-spacing 0.08em, muted colour) followed by a 10px gap.
+- **Footer:** a small muted line on every page: "Chessnut pieces by Alexis Luengas (Apache 2.0) · Play and optional analysis by Kestrel, this project’s Rust engine · Analysis by Stockfish (GPL-3.0, licence) via stockfish.js · Live games from the Lichess broadcast API · Source" with links to stockfishchess.org, the shipped GPL text (`/engine/COPYING.txt`) and the GitHub repository.
 
 ### Narrow screens
 
@@ -49,7 +49,7 @@ Same layout as Live (board column on the left with the eval bar, information col
 
 1. **Game.**
    - "Side" row: segmented control White / Black / Random. Before your first move a new side starts a new game at once; after that it applies from the next **New game**.
-   - "Strength" row: segmented control 1 to 8 (each button at least 44px wide). It applies to the bot's next move straight away and updates the kicker. Default level 4. Levels map to engine settings in `botSettings` (Stockfish `Skill Level` 0, 2, 5, 8, 11, 14, 17, 20 with movetime 200 ms rising evenly to 1000 ms; Kestrel later: `Skill Level` = level, depth = level, about 1000 ms).
+   - "Strength" row: segmented control 1 to 8 (each button at least 44px wide). It applies to the bot's next move straight away and updates the kicker. Default level 4. Levels map to Kestrel settings in `botSettings`: `Skill Level` = level (Kestrel caps its depth at the level below 8 and adds deterministic root noise of up to (5 - level) x 40 cp at levels 1 to 4) with `go depth <level> movetime 1000`; level 8 is `go movetime 1000` at full strength. (The Stockfish mapping, `Skill Level` 0, 2, 5, 8, 11, 14, 17, 20 with movetime 200 to 1000 ms, stays in `botSettings` but Play does not use it.)
    - Buttons: **New game**, **Take back** (undoes your last move and the bot's reply, or only your move while the bot is thinking; disabled before your first move and after the game ends), **Resign** while the game runs, replaced by a **Review this game** link (`#/review`) once it has ended.
    - Row labels: 13px, weight 600, uppercase, letter-spacing 0.08em, muted, 12px gap between rows.
 2. **Evaluation.** A "Show evaluation" checkbox (default on, 18px, ink accent), then the same score and verdict as Live. The second sentence is the side to move, or when the game is over the reason and the result: "Checkmate. Game over: White won.", "Stalemate. Game over: draw.", "Threefold repetition. ...", "Fifty-move rule. ...", "Insufficient material. ...", "You resigned. Game over: Black won.". With the evaluation hidden, the score and the eval bar are hidden (the bar keeps its space) and only that sentence shows; Winning mode then shows the `level` theme so the colours do not give the evaluation away.
@@ -65,17 +65,25 @@ Same layout as Live (board column on the left with the eval bar, information col
 
 Same layout, no toolbar. The board shows the selected position with the last-move highlight; it is movable only while looking for a better move. Orientation: your side for a game from Play, White for a pasted PGN.
 
-1. **Evaluation.** A progress line (13px, muted, `role="status"`): "Analysing 12 / 80" while positions are analysed (one at a time, fixed depth `ANALYSIS_DEPTH`), then "Analysis complete at depth 14.". Under it the graph: inline SVG, full column width, 160px high, track-coloured background, a 1px `--hair` midline at 50%, White's win% as a 2px `--ink` line (it grows while the analysis runs), turning points as 4px-radius `--accent` dots and the current move as a 2px `--accent` vertical line. Clicking anywhere jumps to the nearest move (`xToPly`). The SVG has `role="img"` and an `aria-label`; the turning point list and the arrow keys are the keyboard path. Under the graph a muted line: "After 12... Qxd5 · -1.20 · Clear advantage to Black." (or "Start position"). Graph strokes and fills fade with the 3s colour fade.
+1. **Evaluation.** A progress line (13px, muted, `role="status"`): "Analysing 12 / 80" while positions are analysed (one at a time, fixed depth `ANALYSIS_DEPTH`), then "Analysis complete at depth 14." (`ANALYSIS_DEPTH`: Stockfish 14, Kestrel 10). Under it the graph: inline SVG, full column width, 160px high, track-coloured background, a 1px `--hair` midline at 50%, White's win% as a 2px `--ink` line (it grows while the analysis runs), turning points as 4px-radius `--accent` dots and the current move as a 2px `--accent` vertical line. Clicking anywhere jumps to the nearest move (`xToPly`). The SVG has `role="img"` and an `aria-label`; the turning point list and the arrow keys are the keyboard path. Under the graph a muted line: "After 12... Qxd5 · -1.20 · Clear advantage to Black." (or "Start position"). Graph strokes and fills fade with the 3s colour fade.
 2. **Turning points.** Every move classified Mistake or Blunder (same thresholds), as a list between 2px ink rules with 1px hairlines: move number and SAN in Space Grotesk 20px, the class label right-aligned (12px uppercase, muted). Each row is a button (`aria-pressed` when selected, accent colour); selecting one shows the position before that move.
 3. **Find a better move.** With a turning point selected, play a move on the board. Its position is analysed at the same depth; within 5 win% of the engine's best (`isFoundIt`) shows **Found it** (the move stays on the board), otherwise **Not quite, try again** (the board goes back). Labels use the feedback style. **Show engine move** reveals "Engine move: Nf3" (SAN of the analysis `bestmove`) only when pressed.
 4. **Moves.** As in Live, but each move is a button that jumps to the position after it; the shown move is in the accent colour with `aria-current`. Left and Right arrow keys step through the game, Home and End jump to the start and the end (not while typing in a text field).
 5. **Load a game.** A textarea ("Paste a PGN here", 1px ink border) and a **Load PGN** button; an unreadable PGN shows a muted notice. `#/review` without a pasted game loads the last finished Play game; a game finished later than the shown one replaces it when Review is opened again.
 
-- Analysis results are cached per game (start FEN and moves) in a module-level `Map`, so returning to a game is instant.
+6. **Analysis engine.** See "Analysis engine setting" below.
+
+- Analysis results are cached per engine and game (engine, start FEN and moves) in a module-level `Map`, so returning to a game, or switching back to an engine used before, is instant.
+
+## Analysis engine setting
+
+- The last section of the information column on Live and Review: heading "Analysis engine", a segmented control **Stockfish** | **Kestrel**, and a muted 12px note: "Stockfish is the stronger analyst. Kestrel is this project’s own engine, written in Rust."
+- Default Stockfish (more accurate). The choice is stored in `localStorage` under `kestrel-board:analysis-engine` (`lib/settings.ts`, access in try/catch, anything unreadable falls back to Stockfish) and applies to both pages at once: Live restarts the analysis of the current position on the new engine (`LiveApp.setEngine`), Review re-analyses the game at the new engine's depth or takes it from the cache (`ReviewPage.setAnalysisEngine`). The old worker is terminated.
+- Play has no such setting: its bot and evaluator are always Kestrel.
 
 ## Shared controls
 
-- Segmented controls (`ui/segmented.ts`: side, strength, promotion) look like the colour mode control: 2px ink border and dividers, 13px weight 600 uppercase, at least 44px tall, the pressed button filled with ink. Real `<button>`s with `aria-pressed` in a `role="group"` with an `aria-label`.
+- Segmented controls (`ui/segmented.ts`: side, strength, promotion, analysis engine) look like the colour mode control: 2px ink border and dividers, 13px weight 600 uppercase, at least 44px tall, the pressed button filled with ink. Real `<button>`s with `aria-pressed` in a `role="group"` with an `aria-label`.
 - Text buttons (`.button`): the same type and height with a 2px ink border; disabled buttons use the muted colour. The "Review this game" link uses the same style.
 - Focus: a 2px accent outline, 2px offset, on every button, link and field.
 
@@ -119,13 +127,26 @@ Three themes, `white`, `level` and `black`, with the exact colours in `THEMES` (
 
 Chessnut by Alexis Luengas, Apache 2.0, unmodified, in `web/public/pieces/` (`wK.svg` ... `bP.svg`, with `LICENSE.txt` and `README.md`). `styles/pieces.css` points chessground's pieces at these files, for example `.cg-wrap piece.pawn.white { background-image: url('/pieces/wP.svg') }`.
 
-## Engine
+## Engines
+
+Both engines are WebAssembly in a Web Worker behind the same `EngineAdapter` (UCI over `postMessage`).
+
+### Kestrel
+
+- This project's engine (`engine/`, Rust), compiled to `wasm32-unknown-unknown` with a plain C ABI (`engine/src/wasm.rs`, no bindings generator), about 135KB. `web/scripts/build-kestrel.mjs` (run by `predev`, `pretest` and `prebuild`) builds it with cargo and copies it to `web/public/engine/kestrel.wasm` (gitignored), so the web app needs Rust with the `wasm32-unknown-unknown` target.
+- `engine/kestrel.worker.ts` is a module worker bundled by Vite. It fetches the `.wasm` and runs it through `engine/kestrelHost.ts`, which passes UCI lines in and out. The module has no threads: a `go` is searched in short steps (30 to 240 ms, `engine/src/session.rs`), each scheduled with `setTimeout`, so `stop` and `isready` are answered between steps. Single-threaded, so no COOP/COEP headers.
+- In V8 it searches about 5 million nodes per second and gives the same `bench` node count as the native build (checked by `tests/unit/engine/kestrelWasm.test.ts`).
+
+### Stockfish
 
 - Stockfish 19 from the `stockfish` npm package (nmrugg/stockfish.js, licence GPL-3.0, compatible with this project), **lite single-threaded** build (`stockfish-19-lite-single.js` + `.wasm`, about 1.9MB).
 - `web/scripts/copy-engine.mjs` (run by `predev` and `prebuild`) copies the worker script, its `.wasm` and the GPL text (`COPYING.txt`) to `web/public/engine/`, which is gitignored. The worker loads the `.wasm` from next to itself.
 - Single-threaded means no `SharedArrayBuffer`, so the host needs no COOP/COEP headers. `web/vercel.json` sets cache headers, `application/wasm` for the engine, and the `X-Content-Type-Options` and `Referrer-Policy` security headers.
-- Live runs `go infinite` on every new position of the selected game, normalised to White's point of view.
-- Play uses two engine workers: the bot (`go movetime` with `Skill Level`, only its `bestmove` is used) and the evaluator (full strength, `go depth 14`), which feeds the eval bar, the Evaluation block and the feedback. Review uses one analysis worker at the same depth. The engine choice for each lives in `engine/profiles.ts` (`PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT`, `ANALYSIS_DEPTH`).
+
+### Who uses which
+
+- Live runs `go infinite` on every new position of the selected game, normalised to White's point of view, on the analysis engine (Stockfish with `Hash` 32, or Kestrel with `Hash` 16).
+- Play uses two Kestrel workers: the bot (`Skill Level` and `go depth/movetime`, only its `bestmove` is used) and the evaluator (full strength, `go depth 10`), which feeds the eval bar, the Evaluation block and the feedback. Review uses one worker of the analysis engine at its `ANALYSIS_DEPTH`. The choices live in `engine/profiles.ts` (`PLAY_BOT_ENGINE`, `PLAY_EVALUATOR_ENGINE`, `ANALYSIS_ENGINE_DEFAULT`, `ANALYSIS_DEPTH`).
 
 ## Not in scope
 
@@ -145,9 +166,14 @@ No animated backgrounds, ink or paint effects. The 3s colour fade is the only pa
 | `web/src/app/follow.ts` | Stream follower with reconnect, exponential backoff and the 60s wait after HTTP 429, reconnect after 90s without data; `withRetry` for the initial requests (permanent 4xx errors are not retried) |
 | `web/src/engine/adapter.ts` | `EngineAdapter`: UCI over a Worker from an injected factory, handshake, `analyse` / `search` (`go depth / movetime / nodes`) / `stop`, stop to bestmove to new position race, stale info dropped, `setOption` and `newGame` queued behind a running search and followed by `isready` |
 | `web/src/engine/evaluator.ts` | `PositionEvaluator`: fixed-depth evaluation of positions one at a time, cached per FEN (score and best move only) |
-| `web/src/engine/profiles.ts` | Engine choice and settings: `EngineKind`, `createEngineWorker`, `botSettings`, `ANALYSIS_DEPTH`, `PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` |
+| `web/src/engine/profiles.ts` | Engine choice and settings: `EngineKind`, `createEngineWorker`, `botSettings`, `ANALYSIS_DEPTH`, `PLAY_BOT_ENGINE`, `PLAY_EVALUATOR_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` |
+| `web/src/engine/kestrel.ts`, `kestrel.worker.ts`, `kestrelHost.ts`, `kestrelUrl.ts` | Kestrel worker factory, the module worker, the WebAssembly host (UCI lines in and out, stepped search) and the `.wasm` URL |
 | `web/src/engine/stockfish.ts` | Stockfish worker factory and URL |
+| `web/src/lib/settings.ts` | The "Analysis engine" setting in `localStorage` |
+| `web/src/ui/engineSetting.ts` | "Analysis engine" section (Live and Review) |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish files into `public/engine/` |
+| `web/scripts/build-kestrel.mjs` | Builds Kestrel for `wasm32-unknown-unknown` and copies `kestrel.wasm` into `public/engine/` |
+| `web/scripts/install-rust.sh` | Installs a minimal Rust toolchain with the wasm target when missing (Vercel install step) |
 | `web/src/ui/view.ts` | Live page layout: toolbar and the four sections (standalone it also renders the title block and footer) |
 | `web/src/ui/titleBlock.ts` | Title block: navigation row, kicker, H1, colour mode control |
 | `web/src/ui/playView.ts` | Play page layout: Game, Evaluation, Feedback, Moves |

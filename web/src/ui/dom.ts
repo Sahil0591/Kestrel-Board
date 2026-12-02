@@ -44,11 +44,11 @@ export function createFooter(): HTMLElement {
   const footer = el('footer', 'site-footer');
   const credits = el('p');
   credits.append(
-    'Chessnut pieces by Alexis Luengas (Apache 2.0) · Analysis by ',
+    'Chessnut pieces by Alexis Luengas (Apache 2.0) · Play and optional analysis by Kestrel, this project’s Rust engine · Analysis by ',
     link('https://stockfishchess.org/', 'Stockfish'),
     ' (GPL-3.0, ',
     link(`${import.meta.env.BASE_URL}engine/COPYING.txt`, 'licence'),
-    ') via stockfish.js; Play and Review use Stockfish for now · Live games from the Lichess broadcast API · ',
+    ') via stockfish.js · Live games from the Lichess broadcast API · ',
     link(SOURCE_URL, 'Source'),
   );
   footer.append(credits);

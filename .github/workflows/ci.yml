@@ -50,6 +50,14 @@ jobs:
           node-version: lts/*
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # The web build and tests compile the Kestrel engine to WebAssembly
+      # (scripts/build-kestrel.mjs runs before test and build).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck

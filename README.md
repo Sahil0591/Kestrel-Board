@@ -4,7 +4,7 @@
 
 **Live demo:** https://kestrelboard.vercel.app
 
-> **Status:** v1 live (live mode on Stockfish) · **In progress:** v2 (Kestrel engine, Play and Review modes; Play and Review run on Stockfish until Kestrel ships in the browser)
+> **Status:** v2 (Kestrel engine in the browser, Play and Review modes) · **Next milestone:** v3 (self-trained NNUE)
 
 ## Names
 
@@ -18,7 +18,7 @@
 
 | Mode | What you get |
 |---|---|
-| **Play** (`#/play`) | Play the bot at strength 1 to 8. A live eval bar and mistake alerts show *who's winning*, never *what to play*. |
+| **Play** (`#/play`) | Play Kestrel at strength 1 to 8. A live eval bar and mistake alerts show *who's winning*, never *what to play*. |
 | **Review** (`#/review`) | Evaluation graph of the whole game, turning points flagged. You find the better move yourself before it's revealed. Load your last Play game or paste a PGN. |
 | **Live** (`#/live`, default) | Follow official games (e.g. the World Championship) via the Lichess broadcast API, with a live eval bar, win/draw/loss chances and clocks. |
 
@@ -55,7 +55,7 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 | Engine | Rust, no dependencies: bitboards with magic move generation, alpha-beta PVS search, hand-crafted tapered eval, UCI (native for testing, WASM for the web) |
 | Training | Python, PyTorch / bullet, CUDA |
 | Web app | TypeScript (strict), Vite, Vitest, chessground (`@lichess-org/chessground` 10), chessops |
-| Analysis engine (v1) | Stockfish 19 lite, single-threaded WASM in a Web Worker |
+| Engines in the browser | Kestrel (WASM, about 135KB) for Play and optional analysis; Stockfish 19 lite (single-threaded WASM) as the default analysis engine. Both run in Web Workers behind one UCI adapter |
 | Live data | Lichess broadcast API |
 | Hosting | Vercel (static) |
 
@@ -79,7 +79,7 @@ bash scripts/setup-hooks.sh   # once per clone: enable the git hooks
 bash scripts/check-all.sh     # every check and test suite (same as CI)
 ```
 
-Run the web app locally (copies the Stockfish worker into `web/public/engine/` first):
+Run the web app locally (copies the Stockfish worker and builds Kestrel to WebAssembly into `web/public/engine/` first, so it needs Rust with the `wasm32-unknown-unknown` target):
 
 ```bash
 cd web
@@ -88,7 +88,7 @@ npm run dev       # http://localhost:5173, follows a live Lichess broadcast
 npm run build     # static site in web/dist, ready for Vercel
 ```
 
-Deploying: create a Vercel project with root directory `web`; `web/vercel.json` sets the build command and output directory. No environment variables or headers beyond those are needed.
+Deploying: create a Vercel project with root directory `web` (keep "Include files outside the root directory" on, the build compiles `../engine`); `web/vercel.json` sets the install command (installs a minimal Rust toolchain with `web/scripts/install-rust.sh`, then `npm ci`), the build command and the output directory. No environment variables or special headers (no COOP/COEP) are needed.
 
 Run the Kestrel engine natively (any UCI GUI can use the binary):
 

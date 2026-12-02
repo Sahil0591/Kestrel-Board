@@ -11,4 +11,9 @@ describe('vercel.json', () => {
     expect(config.buildCommand).toBe('npm run build');
     expect(config.outputDirectory).toBe('dist');
   });
+
+  it('installs Rust before npm so the Kestrel engine can be built to WebAssembly', () => {
+    const config = JSON.parse(raw) as { installCommand: string };
+    expect(config.installCommand).toBe('bash scripts/install-rust.sh && npm ci');
+  });
 });

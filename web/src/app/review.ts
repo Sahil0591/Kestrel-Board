@@ -23,11 +23,13 @@ import { ReviewView, moveLabel, type FinderState } from '../ui/reviewView';
 import { playerName } from '../ui/view';
 import type { Page, PageContext } from './shell';
 
-export type ReviewEngine = Pick<EngineAdapter, 'init' | 'search' | 'stop'>;
+export type ReviewEngine = Pick<EngineAdapter, 'init' | 'search' | 'stop'> & {
+  destroy?: () => void;
+};
 
 export interface ReviewDeps extends PageContext {
-  /** Creates the analysis engine (called once, on first show). */
-  createEngine: () => ReviewEngine;
+  /** Creates the analysis engine (on first show and after the engine setting changes). */
+  createEngine: (kind: EngineKind) => ReviewEngine;
   storage: StorageLike | null;
   analysisEngine?: EngineKind;
   /** Where arrow keys are read (defaults to `document`). */
@@ -37,7 +39,7 @@ export interface ReviewDeps extends PageContext {
 
 export type GameAnalysis = Array<PositionAnalysis | undefined>;
 
-/** Analysis per game, kept for the whole visit so returning to a game is instant. */
+/** Analysis per engine and game, kept for the whole visit so returning to a game is instant. */
 const ANALYSIS_CACHE = new Map<string, GameAnalysis>();
 
 /** Cache key of a game: its start position and moves. */
@@ -96,7 +98,9 @@ export class ReviewPage implements Page {
   private readonly d: ReviewDeps;
   private readonly doc: Document;
   private readonly now: () => number;
-  private readonly depth: number;
+  private kind: EngineKind;
+  private depth: number;
+  private engine: ReviewEngine | null = null;
   private evaluator: PositionEvaluator | null = null;
   private active = false;
   private generation = 0;
@@ -117,7 +121,8 @@ export class ReviewPage implements Page {
     this.d = deps;
     this.doc = deps.doc ?? document;
     this.now = deps.now ?? (() => Date.now());
-    this.depth = ANALYSIS_DEPTH[deps.analysisEngine ?? ANALYSIS_ENGINE_DEFAULT];
+    this.kind = deps.analysisEngine ?? ANALYSIS_ENGINE_DEFAULT;
+    this.depth = ANALYSIS_DEPTH[this.kind];
     this.view = new ReviewView({
       onSelectPly: (ply) => this.selectPly(ply),
       onSelectTurningPoint: (ply) => this.selectTurningPoint(ply),
@@ -223,12 +228,7 @@ export class ReviewPage implements Page {
     this.evaluator?.clear();
     this.view.closePromotion();
     this.loaded = loaded;
-    let analysis = ANALYSIS_CACHE.get(loaded.key);
-    if (!analysis) {
-      analysis = new Array<PositionAnalysis | undefined>(loaded.game.ply + 1).fill(undefined);
-      ANALYSIS_CACHE.set(loaded.key, analysis);
-    }
-    this.analysis = analysis;
+    this.analysis = this.cachedAnalysis(loaded);
     this.plyValue = 0;
     this.selected = null;
     this.finder = { kind: 'ready' };
@@ -241,14 +241,58 @@ export class ReviewPage implements Page {
 
   // -------------------------------------------------------------- analysis
 
+  /** The cached analysis of `loaded` for the current engine (created empty when new). */
+  private cachedAnalysis(loaded: LoadedGame): GameAnalysis {
+    const key = `${this.kind}|${loaded.key}`;
+    let analysis = ANALYSIS_CACHE.get(key);
+    if (!analysis) {
+      analysis = new Array<PositionAnalysis | undefined>(loaded.game.ply + 1).fill(undefined);
+      ANALYSIS_CACHE.set(key, analysis);
+    }
+    return analysis;
+  }
+
   private ensureEngine(): void {
     if (this.evaluator) return;
-    const engine = this.d.createEngine();
+    const engine = this.d.createEngine(this.kind);
+    this.engine = engine;
     engine.init().catch(() => {
+      if (engine !== this.engine) return;
       this.engineFailed = true;
       this.view.setStatus('The engine could not be started, so this game cannot be analysed.');
     });
     this.evaluator = new PositionEvaluator(engine, this.depth);
+  }
+
+  /** The engine the analysis runs on. */
+  get analysisEngine(): EngineKind {
+    return this.kind;
+  }
+
+  /**
+   * Switches the analysis engine (the "Analysis engine" setting): the old
+   * engine is stopped and destroyed, and the game is analysed again with the
+   * new one at its own depth (or taken from the cache when done before).
+   */
+  setAnalysisEngine(kind: EngineKind): void {
+    if (kind === this.kind) return;
+    this.generation += 1;
+    this.finderToken += 1;
+    this.analysing = null;
+    this.evaluator?.clear();
+    this.engine?.destroy?.();
+    this.evaluator = null;
+    this.engine = null;
+    this.engineFailed = false;
+    this.kind = kind;
+    this.depth = ANALYSIS_DEPTH[kind];
+    if (this.finder.kind === 'checking') this.finder = { kind: 'ready' };
+    if (this.loaded) this.analysis = this.cachedAnalysis(this.loaded);
+    if (!this.active) return;
+    this.ensureEngine();
+    this.render();
+    this.applyTheme();
+    void this.runAnalysis();
   }
 
   get analysisComplete(): boolean {

@@ -1,5 +1,6 @@
 // Kestrel Board entry point: the app shell with Live, Play and Review.
-// Engines come from engine/profiles.ts (Stockfish for now).
+// Engines come from engine/profiles.ts: Play runs Kestrel; Live and Review
+// use the "Analysis engine" setting (Stockfish by default, or Kestrel).
 
 import '@fontsource/space-grotesk/500.css';
 import '@fontsource/space-grotesk/700.css';
@@ -18,10 +19,12 @@ import {
   ANALYSIS_ENGINE_DEFAULT,
   EngineAdapter,
   PLAY_BOT_ENGINE,
+  PLAY_EVALUATOR_ENGINE,
   createEngineWorker,
-  createStockfishWorker,
   type EngineKind,
 } from './engine';
+import { loadAnalysisEngine, saveAnalysisEngine } from './lib/settings';
+import { createEngineSetting } from './ui/engineSetting';
 import { BroadcastClient } from './live';
 import { ThemeController, safeLocalStorage } from './ui/theme';
 import { injectThemeCss } from './ui/themeCss';
@@ -29,14 +32,28 @@ import { LiveView } from './ui/view';
 
 injectThemeCss();
 
-function engine(kind: EngineKind): EngineAdapter {
-  return new EngineAdapter(() => createEngineWorker(kind), { options: { Hash: 16 } });
+function engine(kind: EngineKind, hashMb = 16): EngineAdapter {
+  return new EngineAdapter(() => createEngineWorker(kind), { options: { Hash: hashMb } });
+}
+
+/** Live analyses one position for a long time, so Stockfish gets a larger table. */
+function liveEngine(kind: EngineKind): EngineAdapter {
+  return engine(kind, kind === 'stockfish' ? 32 : 16);
 }
 
 const mount = document.getElementById('app');
 if (mount) {
   const storage = safeLocalStorage();
   const theme = new ThemeController(document.documentElement, storage);
+  let analysisKind = loadAnalysisEngine(storage, ANALYSIS_ENGINE_DEFAULT);
+  /** Called when the setting changes on any page; each page follows it. */
+  const analysisListeners: Array<(kind: EngineKind) => void> = [];
+  const setAnalysisKind = (kind: EngineKind): void => {
+    if (kind === analysisKind) return;
+    analysisKind = kind;
+    saveAnalysisEngine(kind, storage);
+    for (const listener of analysisListeners) listener(kind);
+  };
   const shell = new AppShell({
     mount,
     theme,
@@ -53,9 +70,10 @@ if (mount) {
           },
           title,
         );
+        let current = liveEngine(analysisKind);
         const live = new LiveApp({
           client: new BroadcastClient(),
-          engine: new EngineAdapter(createStockfishWorker, { options: { Hash: 32 } }),
+          engine: current,
           view,
           theme,
           params: new URLSearchParams(window.location.search),
@@ -65,6 +83,15 @@ if (mount) {
           },
         });
         app = live;
+        const setting = createEngineSetting('live', analysisKind, setAnalysisKind);
+        view.info.append(setting.root);
+        analysisListeners.push((kind) => {
+          setting.control.set(kind);
+          const old = current;
+          current = liveEngine(kind);
+          live.setEngine(current);
+          old.destroy();
+        });
         let started = false;
         return {
           top: view.top,
@@ -83,15 +110,25 @@ if (mount) {
         new PlayPage({
           ...ctx,
           storage,
-          createEngine: (role) =>
-            engine(role === 'bot' ? PLAY_BOT_ENGINE : ANALYSIS_ENGINE_DEFAULT),
+          botEngine: PLAY_BOT_ENGINE,
+          analysisEngine: PLAY_EVALUATOR_ENGINE,
+          createEngine: (role) => engine(role === 'bot' ? PLAY_BOT_ENGINE : PLAY_EVALUATOR_ENGINE),
         }),
-      review: (ctx) =>
-        new ReviewPage({
+      review: (ctx) => {
+        const page = new ReviewPage({
           ...ctx,
           storage,
-          createEngine: () => engine(ANALYSIS_ENGINE_DEFAULT),
-        }),
+          analysisEngine: analysisKind,
+          createEngine: (kind) => engine(kind),
+        });
+        const setting = createEngineSetting('review', analysisKind, setAnalysisKind);
+        page.view.info.append(setting.root);
+        analysisListeners.push((kind) => {
+          setting.control.set(kind);
+          page.setAnalysisEngine(kind);
+        });
+        return page;
+      },
     },
   });
   shell.start();

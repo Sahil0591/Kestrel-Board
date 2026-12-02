@@ -97,6 +97,7 @@ export class LiveApp {
   private round: BroadcastRound | undefined;
   private gameId: string | undefined;
   private analysedFen: string | undefined;
+  private engine: LiveEngine;
   private lastEval: Evaluation | null = null;
   private streamAbort: AbortController | null = null;
   private readonly lifetime = new AbortController();
@@ -108,6 +109,7 @@ export class LiveApp {
 
   constructor(deps: LiveAppDeps) {
     this.d = deps;
+    this.engine = deps.engine;
     this.now = deps.now ?? (() => Date.now());
   }
 
@@ -121,16 +123,7 @@ export class LiveApp {
 
   async start(): Promise<void> {
     this.timer = setInterval(() => this.tick(), 1000);
-    this.d.engine
-      .init()
-      .then(() => {
-        this.engineStatus = this.d.engine.name ?? 'Engine ready';
-        this.renderStatus();
-      })
-      .catch(() => {
-        this.engineStatus = 'Engine unavailable';
-        this.renderStatus();
-      });
+    this.initEngine();
     this.renderStatus();
 
     const signal = this.lifetime.signal;
@@ -171,11 +164,44 @@ export class LiveApp {
     await this.selectRound(round.id, this.d.params.get('game'));
   }
 
+  private initEngine(): void {
+    const engine = this.engine;
+    this.engineStatus = 'Engine loading';
+    engine
+      .init()
+      .then(() => {
+        if (engine !== this.engine) return;
+        this.engineStatus = engine.name ?? 'Engine ready';
+        this.renderStatus();
+      })
+      .catch(() => {
+        if (engine !== this.engine) return;
+        this.engineStatus = 'Engine unavailable';
+        this.renderStatus();
+      });
+  }
+
+  /**
+   * Switches to another analysis engine (the "Analysis engine" setting). The
+   * old engine is stopped (the caller destroys it) and the current game is
+   * analysed again with the new one.
+   */
+  setEngine(engine: LiveEngine): void {
+    if (engine === this.engine) return;
+    this.engine.stop();
+    this.engine = engine;
+    this.analysedFen = undefined;
+    this.initEngine();
+    this.renderStatus();
+    const game = this.gameId === undefined ? undefined : this.store.get(this.gameId);
+    if (game) this.show(game);
+  }
+
   stopAll(): void {
     this.lifetime.abort();
     this.streamAbort?.abort();
     if (this.timer !== undefined) clearInterval(this.timer);
-    this.d.engine.stop();
+    this.engine.stop();
   }
 
   /**
@@ -187,7 +213,7 @@ export class LiveApp {
     if (this.active === active) return;
     this.active = active;
     if (!active) {
-      this.d.engine.stop();
+      this.engine.stop();
       this.analysedFen = undefined;
       return;
     }
@@ -306,13 +332,14 @@ export class LiveApp {
     if (!this.active || this.analysedFen === game.fen) return;
     this.analysedFen = game.fen;
     const id = game.id;
-    this.d.engine.analyse(game.fen, (evaluation) => {
-      if (this.gameId !== id || !this.active) return;
+    const engine = this.engine;
+    engine.analyse(game.fen, (evaluation) => {
+      if (this.gameId !== id || !this.active || engine !== this.engine) return;
       const current = this.store.get(id) ?? game;
       this.lastEval = evaluation;
       view.setEvaluation(evaluation, current.turn, current.result);
       this.d.theme.onEval(evaluation.score, evaluation.depth);
-      this.engineStatus = `${this.d.engine.name ?? 'Engine'} · depth ${evaluation.depth}`;
+      this.engineStatus = `${engine.name ?? 'Engine'} · depth ${evaluation.depth}`;
       this.renderStatus();
     });
   }

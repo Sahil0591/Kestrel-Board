@@ -6,7 +6,7 @@ Kestrel Board is the web app; Kestrel is its chess engine (Rust crate `kestrel-e
 
 The project has three independent parts that only meet through files and a protocol:
 
-- **Engine** (Rust) speaks **UCI**, so any GUI, including this app, can drive it. Stockfish and my engine are interchangeable.
+- **Engine** (Rust) speaks **UCI**, so any GUI, including this app, can drive it. Stockfish and Kestrel are interchangeable behind the same adapter.
 - **Web app** (TypeScript) never knows which engine it's talking to.
 - **Training** (Python) runs offline and produces weight files the engine loads.
 
@@ -21,15 +21,17 @@ flowchart TB
     end
 
     subgraph Worker["Web Worker"]
-        ENGINE["Engine WASM<br/>Stockfish → Kestrel"]
+        KESTREL["Kestrel WASM<br/>Play, optional analysis"]
+        SF["Stockfish WASM<br/>default analysis"]
     end
 
     LICHESS["Lichess API"]
-    STORE["localStorage<br/>v1: colour mode<br/>v2: saved games"]
+    STORE["localStorage<br/>colour mode, last game,<br/>analysis engine"]
 
     MODES --> BOARD
     MODES --> ADAPTER
-    ADAPTER <--> ENGINE
+    ADAPTER <--> KESTREL
+    ADAPTER <--> SF
     ADAPTER --> BAR
     ADAPTER --> WDL
     WDL --> BAR
@@ -57,17 +59,21 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/lib/graph.ts` | Review graph geometry: ply to x, click to ply, win% to y, line path |
 | `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, `analyse` (`go infinite`) and `search` (`go depth / movetime / nodes`) of a FEN, stop, drop stale output, `setOption` and `newGame` queued behind a running search with an `isready` / `readyok` sync before the next `go` |
 | `web/src/engine/evaluator.ts` | `PositionEvaluator`: evaluates positions one at a time at a fixed depth, each to completion, cached per FEN (score and best move, never the PV) |
-| `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH`, `PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` (all Stockfish for now) |
+| `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH` (Stockfish 14, Kestrel 10), `PLAY_BOT_ENGINE` and `PLAY_EVALUATOR_ENGINE` (Kestrel), `ANALYSIS_ENGINE_DEFAULT` (Stockfish) |
+| `web/src/engine/kestrel.ts`, `kestrel.worker.ts`, `kestrelHost.ts`, `kestrelUrl.ts` | Kestrel in the browser: module worker factory, the worker (queues commands until the module is loaded), the WebAssembly host (writes a UCI line into the module, reads output lines through an import, schedules search steps with `setTimeout`) and the `.wasm` URL |
 | `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
+| `web/src/lib/settings.ts` | "Analysis engine" setting for Live and Review in `localStorage` (`kestrel-board:analysis-engine`) |
 | `web/src/app/shell.ts` | App shell: title block (navigation, kicker, H1, colour mode), footer, hash routing, shows and hides pages |
 | `web/src/app/router.ts` | `#/live`, `#/play`, `#/review` routes; unknown hashes fall back to Live |
-| `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI; idles the engine while hidden |
+| `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI; idles the engine while hidden; `setEngine` switches the analysis engine |
 | `web/src/app/play.ts` | Play mode controller: bot and evaluator engines, feedback, take back, resign, end of game, saves the last game |
-| `web/src/app/review.ts` | Review mode controller: loads a game (last Play game or pasted PGN), analyses it with progress and a per-game cache, turning points, find a better move |
+| `web/src/app/review.ts` | Review mode controller: loads a game (last Play game or pasted PGN), analyses it with progress and a per-engine, per-game cache, turning points, find a better move; `setAnalysisEngine` switches engine and depth |
 | `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped or idle connections); permanent 4xx errors are not retried |
 | `web/src/ui/` | DOM views: title block, Live, Play and Review layouts, board (chessground, view only or movable), eval bar, evaluation graph, clocks, moves, segmented controls, promotion picker, colour mode control, theme switching |
 | `web/src/styles/` | Page CSS and the Chessnut piece CSS |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish worker, wasm and licence into `web/public/engine/` before dev and build |
+| `web/scripts/build-kestrel.mjs` | Builds `engine/` for `wasm32-unknown-unknown` with cargo and copies `kestrel.wasm` into `web/public/engine/` before dev, test and build |
+| `web/scripts/install-rust.sh` | Vercel install step: installs a minimal Rust toolchain with the wasm target when it is missing |
 
 The UI design (layout, colours, themes, fonts, pieces) is specified in [DESIGN.md](DESIGN.md).
 
@@ -102,7 +108,7 @@ Notes:
 
 ## 3. Play mode (play the bot)
 
-Play (`#/play`) runs two engine workers: the **bot** (strength limited, `Skill Level` plus a movetime from `botSettings`) and the **evaluator** (full strength, fixed depth `ANALYSIS_DEPTH`). The evaluator feeds the eval bar, the Evaluation block and the feedback; the bot only produces moves. Both are Stockfish for now (`PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` in `engine/profiles.ts`) and become Kestrel later.
+Play (`#/play`) runs two engine workers: the **bot** (strength limited, `Skill Level` plus a movetime from `botSettings`) and the **evaluator** (full strength, fixed depth `ANALYSIS_DEPTH`). The evaluator feeds the eval bar, the Evaluation block and the feedback; the bot only produces moves. Both are always Kestrel (`PLAY_BOT_ENGINE`, `PLAY_EVALUATOR_ENGINE` in `engine/profiles.ts`): the bot with `Skill Level` 1 to 8 and `go depth <level> movetime 1000` (level 8: `go movetime 1000`), the evaluator at depth 10.
 
 ```mermaid
 sequenceDiagram
@@ -111,12 +117,12 @@ sequenceDiagram
     participant V as Evaluator (Web Worker)
     participant B as Bot (Web Worker)
 
-    A->>V: position before / go depth 14
+    A->>V: position before / go depth 10
     V-->>A: Score before (while the player thinks)
     U->>A: Makes a move
     A-->>U: "Checking your move..."
-    A->>V: position after / go depth 14
-    A->>B: position after / go movetime (strength)
+    A->>V: position after / go depth 10
+    A->>B: position after / go depth + movetime (strength)
     V-->>A: Score after
     A->>A: Win% drop from the player's point of view
     alt Drop 20 or more
@@ -178,6 +184,7 @@ flowchart TB
     GEN --> POS
     SEARCH -->|info / bestmove| UCI
     BENCH["kestrel bench"] --> SEARCH
+    WASM["Browser bridge<br/>session.rs + wasm.rs"] --> UCI
 ```
 
 Source layout in `engine/src/`:
@@ -200,6 +207,8 @@ Source layout in `engine/src/`:
 | `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait (side to move's view); `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus |
 | `eval/nnue.rs` | Evaluation | Placeholder for NNUE (v3) |
 | `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |
+| `session.rs` | Browser bridge | `Session`: UCI for hosts without threads. A `go` runs in steps (`step`), one iterative-deepening iteration per step when it fits a 30 to 240 ms slice; a cut-off iteration is retried with a longer slice, the TT keeps its work. `stop` prints `bestmove` at once |
+| `wasm.rs` | Browser bridge | `wasm32` only: C ABI exports `kestrel_input_ptr`, `kestrel_input_capacity`, `kestrel_command(len)` and `kestrel_step()` over one `Session`; imports `env.kestrel_output(ptr, len)` and `env.kestrel_now_ms()`. Built as a `cdylib` without a bindings generator |
 | `bench.rs` | kestrel bench | 12 fixed positions searched to depth 10 with cleared tables; prints `Bench: <nodes>` |
 
 Notes:
