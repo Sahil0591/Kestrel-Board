@@ -1,6 +1,8 @@
 // Page layout ("Magazine" design, docs/DESIGN.md): title block with the colour
 // mode control, then the board column and the four information sections.
-// The view only renders; app/live.ts decides what to show.
+// The view only renders; app/live.ts decides what to show. Inside the app
+// shell the title block and footer belong to the shell: the view then exposes
+// its toolbar (`top`) and content (`body`) and sends headlines to `title`.
 
 import { estimateWdl, formatScore } from '../lib/eval';
 import { toMoveSentence, verdict } from '../lib/theme';
@@ -17,30 +19,15 @@ import type {
 import { Board } from './board';
 import { formatClock } from './clock';
 import { EvalBar } from './evalBar';
+import { createFooter, el, section } from './dom';
 import { createModeControl } from './modeControl';
 import { renderMoves } from './moves';
 
-export const SOURCE_URL = 'https://github.com/Sahil0591/Kestrel-Board';
+export { SOURCE_URL } from './dom';
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function section(title: string, id: string): { root: HTMLElement; body: HTMLElement } {
-  const root = el('section', `info-section info-section--${id}`);
-  root.setAttribute('aria-labelledby', `h-${id}`);
-  const heading = el('h2', 'section-heading', title);
-  heading.id = `h-${id}`;
-  const body = el('div', 'section-body');
-  root.append(heading, body);
-  return { root, body };
+/** Where the view sends its kicker and H1 when the app shell owns the title block. */
+export interface TitleSink {
+  setHeadline(kicker: string, title: string): void;
 }
 
 interface PlayerRow {
@@ -56,7 +43,7 @@ interface WdlRow {
   value: HTMLElement;
 }
 
-function resultSentence(result: GameResult): string {
+export function resultSentence(result: GameResult): string {
   if (result === '1-0') return 'Game over: White won.';
   if (result === '0-1') return 'Game over: Black won.';
   if (result === '1/2-1/2') return 'Game over: draw.';
@@ -75,10 +62,15 @@ export interface ViewHandlers {
 
 export class LiveView {
   readonly root: HTMLElement;
+  /** Toolbar (status line and selectors), shown above the title block. */
+  readonly top: HTMLElement;
+  /** Notice and content row. */
+  readonly body: HTMLElement;
+  private readonly titleSink: TitleSink | undefined;
   readonly board: Board;
   readonly evalBar: EvalBar;
-  private readonly kicker: HTMLElement;
-  private readonly title: HTMLElement;
+  private readonly kicker: HTMLElement | null = null;
+  private readonly title: HTMLElement | null = null;
   private readonly status: HTMLElement;
   private readonly notice: HTMLElement;
   private readonly roundSelect: HTMLSelectElement;
@@ -88,10 +80,21 @@ export class LiveView {
   private readonly players: Record<Color, PlayerRow>;
   private readonly wdl: { white: WdlRow; draw: WdlRow; black: WdlRow };
   private readonly moves: HTMLElement;
-  private readonly setModeButtons: (mode: ColorMode) => void;
+  private readonly setModeButtons: (mode: ColorMode) => void = () => undefined;
 
-  constructor(mount: HTMLElement, initialMode: ColorMode, handlers: ViewHandlers) {
+  /**
+   * Standalone (`title` omitted): renders the whole page into `mount`.
+   * In the app shell (`title` given): builds `top` and `body` only; the shell
+   * places them, and `mount` and `initialMode` are not used.
+   */
+  constructor(
+    mount: HTMLElement | null,
+    initialMode: ColorMode,
+    handlers: ViewHandlers,
+    title?: TitleSink,
+  ) {
     this.root = el('div', 'page');
+    this.titleSink = title;
 
     // Toolbar: status line and the round / game selectors.
     const toolbar = el('div', 'toolbar');
@@ -108,15 +111,20 @@ export class LiveView {
     selectors.append(this.roundSelect, this.gameSelect);
     toolbar.append(this.status, selectors);
 
-    // Title block.
-    const header = el('header', 'title-block');
-    const titles = el('div', 'title-block__text');
-    this.kicker = el('p', 'kicker', 'Kestrel Board · Live');
-    this.title = el('h1', 'headline', 'Kestrel Board');
-    titles.append(this.kicker, this.title);
-    const mode = createModeControl(initialMode, handlers.onMode);
-    this.setModeButtons = mode.set;
-    header.append(titles, mode.el);
+    // Title block (standalone only).
+    let header: HTMLElement | null = null;
+    if (!title) {
+      header = el('header', 'title-block');
+      const titles = el('div', 'title-block__text');
+      this.kicker = el('p', 'kicker', 'Kestrel Board · Live');
+      this.title = el('h1', 'headline', 'Kestrel Board');
+      titles.append(this.kicker, this.title);
+      const mode = createModeControl(initialMode, handlers.onMode);
+      this.setModeButtons = mode.set;
+      header.append(titles, mode.el);
+    } else {
+      title.setHeadline('Kestrel Board · Live', 'Kestrel Board');
+    }
 
     this.notice = el('p', 'notice');
     this.notice.hidden = true;
@@ -186,20 +194,13 @@ export class LiveView {
     info.append(evalSection.root, playersSection.root, wdlSection.root, movesSection.root);
     content.append(boardCol, info);
 
-    const footer = el('footer', 'site-footer');
-    const credits = el('p');
-    credits.append(
-      'Chessnut pieces by Alexis Luengas (Apache 2.0) · Analysis by ',
-      link('https://stockfishchess.org/', 'Stockfish'),
-      ' (GPL-3.0, ',
-      link(`${import.meta.env.BASE_URL}engine/COPYING.txt`, 'licence'),
-      ') via stockfish.js · Live games from the Lichess broadcast API · ',
-      link(SOURCE_URL, 'Source'),
-    );
-    footer.append(credits);
-
-    this.root.append(toolbar, header, this.notice, content, footer);
-    mount.replaceChildren(this.root);
+    this.top = toolbar;
+    this.body = el('div', 'page-body');
+    this.body.append(this.notice, content);
+    if (header && mount) {
+      this.root.append(toolbar, header, this.body, createFooter());
+      mount.replaceChildren(this.root);
+    }
   }
 
   setMode(mode: ColorMode): void {
@@ -248,8 +249,13 @@ export class LiveView {
   }
 
   setHeadline(kicker: string, white: string, black: string): void {
-    this.kicker.textContent = kicker;
-    this.title.textContent = `${white} v ${black}`;
+    const title = `${white} v ${black}`;
+    if (this.titleSink) {
+      this.titleSink.setHeadline(kicker, title);
+      return;
+    }
+    if (this.kicker) this.kicker.textContent = kicker;
+    if (this.title) this.title.textContent = title;
   }
 
   setGame(game: BroadcastGame): void {
@@ -299,11 +305,4 @@ export class LiveView {
       this.wdl[kind].value.textContent = `${wdl[kind]}%`;
     }
   }
-}
-
-function link(href: string, text: string): HTMLAnchorElement {
-  const a = el('a', undefined, text);
-  a.href = href;
-  if (/^https?:/.test(href)) a.rel = 'noopener noreferrer';
-  return a;
 }

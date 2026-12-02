@@ -200,6 +200,31 @@ export function goMovetime(ms: number): string {
   return `go movetime ${Math.max(1, Math.floor(ms))}`;
 }
 
+export function goNodes(nodes: number): string {
+  return `go nodes ${Math.max(1, Math.floor(nodes))}`;
+}
+
+/** Search limits for a bounded `go`. */
+export interface SearchLimits {
+  depth?: number;
+  movetime?: number;
+  nodes?: number;
+}
+
+/**
+ * `go` with every given limit, e.g. `go depth 8 movetime 1000` (the engine
+ * stops at whichever comes first). No limits gives `go infinite`.
+ */
+export function goLimits(limits: SearchLimits): string {
+  const parts: string[] = [];
+  if (limits.depth !== undefined) parts.push(`depth ${Math.max(1, Math.floor(limits.depth))}`);
+  if (limits.movetime !== undefined) {
+    parts.push(`movetime ${Math.max(1, Math.floor(limits.movetime))}`);
+  }
+  if (limits.nodes !== undefined) parts.push(`nodes ${Math.max(1, Math.floor(limits.nodes))}`);
+  return parts.length === 0 ? goInfinite() : `go ${parts.join(' ')}`;
+}
+
 export function stop(): string {
   return 'stop';
 }
@@ -219,6 +244,8 @@ export const uciCommands = {
   goInfinite,
   goDepth,
   goMovetime,
+  goNodes,
+  goLimits,
   stop,
   quit,
 } as const;

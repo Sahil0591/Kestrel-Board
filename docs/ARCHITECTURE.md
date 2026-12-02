@@ -15,7 +15,7 @@ flowchart TB
     subgraph Web["Web app"]
         BOARD["Board UI<br/>chessground"]
         BAR["Eval bar + graph"]
-        MODES["Mode controller<br/>v1: Live · v2: Training, Review"]
+        MODES["App shell + hash router<br/>Live · Play · Review"]
         ADAPTER["Engine adapter<br/>UCI over postMessage"]
         WDL["W/D/L chances<br/>v1: estimate from eval<br/>v4: WDL model in browser"]
     end
@@ -51,11 +51,21 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/live/stream.ts` | Splits a streamed PGN into complete games across chunk boundaries |
 | `web/src/live/pgn.ts` | Parses a game PGN with chessops: moves, FEN, `[%clk]` clocks |
 | `web/src/live/store.ts` | Keeps the latest state of every game in the round |
-| `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, analyse a FEN, stop, drop stale output |
+| `web/src/lib/classify.ts` | Move classes from the drop in the mover's win% (blunder, mistake, inaccuracy, good), `isFoundIt`, turning points, labels and neutral sentences |
+| `web/src/lib/game.ts` | `ChessGame` on chessops: legal moves for chessground, SAN, undo, try a move at any ply, end of game (mate, stalemate, insufficient material, fifty-move rule, threefold repetition), PGN export |
+| `web/src/lib/savedGame.ts` | The last finished Play game in `localStorage` (`kestrel-board:last-game`) |
+| `web/src/lib/graph.ts` | Review graph geometry: ply to x, click to ply, win% to y, line path |
+| `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, `analyse` (`go infinite`) and `search` (`go depth / movetime / nodes`) of a FEN, stop, drop stale output, `setOption` and `newGame` queued behind a running search with an `isready` / `readyok` sync before the next `go` |
+| `web/src/engine/evaluator.ts` | `PositionEvaluator`: evaluates positions one at a time at a fixed depth, each to completion, cached per FEN (score and best move, never the PV) |
+| `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH`, `PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` (all Stockfish for now) |
 | `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
-| `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI |
+| `web/src/app/shell.ts` | App shell: title block (navigation, kicker, H1, colour mode), footer, hash routing, shows and hides pages |
+| `web/src/app/router.ts` | `#/live`, `#/play`, `#/review` routes; unknown hashes fall back to Live |
+| `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI; idles the engine while hidden |
+| `web/src/app/play.ts` | Play mode controller: bot and evaluator engines, feedback, take back, resign, end of game, saves the last game |
+| `web/src/app/review.ts` | Review mode controller: loads a game (last Play game or pasted PGN), analyses it with progress and a per-game cache, turning points, find a better move |
 | `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped or idle connections); permanent 4xx errors are not retried |
-| `web/src/ui/` | DOM views: page layout, board (chessground), eval bar, clocks, moves, colour mode control, theme switching |
+| `web/src/ui/` | DOM views: title block, Live, Play and Review layouts, board (chessground, view only or movable), eval bar, evaluation graph, clocks, moves, segmented controls, promotion picker, colour mode control, theme switching |
 | `web/src/styles/` | Page CSS and the Chessnut piece CSS |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish worker, wasm and licence into `web/public/engine/` before dev and build |
 
@@ -90,43 +100,55 @@ Notes:
 - Engine scores are from the side to move's view: flip the sign when Black is to move.
 - Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams. Lichess sends a newline keep-alive after 60 s of silence, so a stream that receives nothing for 90 s is treated as dead and reconnected with backoff. An unknown or missing round (HTTP 4xx other than 429) is not retried: the app falls back to the first active round, else the latest past one, and says so.
 
-## 3. Training mode (play the bot)
+## 3. Play mode (play the bot)
+
+Play (`#/play`) runs two engine workers: the **bot** (strength limited, `Skill Level` plus a movetime from `botSettings`) and the **evaluator** (full strength, fixed depth `ANALYSIS_DEPTH`). The evaluator feeds the eval bar, the Evaluation block and the feedback; the bot only produces moves. Both are Stockfish for now (`PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` in `engine/profiles.ts`) and become Kestrel later.
 
 ```mermaid
 sequenceDiagram
     participant U as Player
     participant A as Web app
-    participant E as Engine
+    participant V as Evaluator (Web Worker)
+    participant B as Bot (Web Worker)
 
+    A->>V: position before / go depth 14
+    V-->>A: Score before (while the player thinks)
     U->>A: Makes a move
-    A->>E: Evaluate position before and after
-    E-->>A: Scores
-    A->>A: Compute win% drop
-    alt Drop over 20%
-        A-->>U: "Blunder": no best move shown
-    else Drop over 10%
+    A-->>U: "Checking your move..."
+    A->>V: position after / go depth 14
+    A->>B: position after / go movetime (strength)
+    V-->>A: Score after
+    A->>A: Win% drop from the player's point of view
+    alt Drop 20 or more
+        A-->>U: "Blunder" + neutral sentence
+    else Drop 10 to under 20
         A-->>U: "Mistake"
-    else
-        A-->>U: Eval bar updates only
+    else Drop 5 to under 10
+        A-->>U: "Inaccuracy"
+    else Under 5
+        A-->>U: "Good move"
     end
-    A->>E: go depth N (strength setting)
-    E-->>A: bestmove
+    B-->>A: bestmove
+    A->>A: Wait until at least 400 ms since the bot started
     A-->>U: Bot plays its move
 ```
 
-The `pv` line the engine sends is **never shown** in training mode, only the score.
+The `pv` lines the engines send are **never shown** in Play: the bot's info lines are ignored and the evaluator keeps only the score (and its best move in memory). No best move, arrows or hints reach the DOM; the contract test `web/tests/contract/training-no-hints.test.ts` checks this. Take back undoes the player's last move and the bot's reply (or cancels the bot's search). A finished game (mate, stalemate, insufficient material, fifty-move rule, threefold repetition or resignation) is saved to `localStorage` as `kestrel-board:last-game` for Review.
 
 ## 4. Post-game review
 
+Review (`#/review`) loads the last finished Play game, or a pasted PGN, and analyses every position at the fixed depth with one evaluator, showing "Analysing 12 / 80". Results are cached per game in memory, so returning to a game is instant.
+
 ```mermaid
 flowchart LR
-    G["Finished game"] --> AN["Analyse every position<br/>fixed depth"]
-    AN --> GR["Evaluation graph"]
+    G["Finished game<br/>last Play game or pasted PGN"] --> AN["Analyse every position<br/>fixed depth, cached per game"]
+    AN --> GR["Evaluation graph<br/>White win% per move"]
     AN --> CL["Classify moves<br/>by win% drop"]
-    CL --> TP["Flag turning points"]
+    CL --> TP["Turning points<br/>Mistake or Blunder"]
     TP --> Q{"Player tries<br/>a better move"}
-    Q -->|Found it| OK["Confirm + explain"]
-    Q -->|Gives up| REV["Reveal engine move"]
+    Q -->|Within 5 win% of best| OK["Found it"]
+    Q -->|Otherwise| AGAIN["Not quite, try again"]
+    Q -->|Show engine move| REV["Reveal engine move"]
 ```
 
 ## 5. Eval bar

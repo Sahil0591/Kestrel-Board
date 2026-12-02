@@ -55,8 +55,8 @@ gantt
 - [ ] Hand-crafted eval (material + piece-square tables)
 - [ ] UCI protocol, tested in Cute Chess
 - [ ] Compile to WASM, swap out Stockfish
-- [ ] Training mode: adjustable strength, mistake alerts, no best moves
-- [ ] Post-game review: eval graph, turning points, reveal on request
+- [x] Play mode (training): adjustable strength, mistake alerts, no best moves
+- [x] Post-game review: eval graph, turning points, reveal on request
 
 ## v3: Self-trained NNUE
 

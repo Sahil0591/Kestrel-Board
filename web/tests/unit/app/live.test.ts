@@ -303,3 +303,32 @@ describe('LiveApp: reviewer fixes', () => {
     expect(urls.filter((u) => u.endsWith('/api/broadcast/top'))).toHaveLength(1);
   });
 });
+
+describe('LiveApp: hidden behind another page', () => {
+  it('keeps following the stream but runs no engine search until shown again', async () => {
+    const { client, push } = makeClient();
+    const { app: live, engine } = start(client);
+    await live.start();
+    const searches = engine.calls.length;
+
+    live.setActive(false);
+    expect(engine.stop).toHaveBeenCalled();
+    if (!gameBNext) throw new Error('bad PGN');
+    push(gameBNext);
+    // The view still follows the game, the engine does not.
+    expect(text('.moves__san--latest')).toBe('Nf6');
+    expect(engine.calls.length).toBe(searches);
+    // Late output from the old search changes nothing.
+    engine.last.onInfo({
+      score: { kind: 'cp', value: 500 },
+      depth: 20,
+      whiteWinPercent: 90,
+      pv: [],
+    });
+    expect(text('.score')).toBe('0.00');
+
+    live.setActive(true);
+    expect(engine.calls.length).toBe(searches + 1);
+    expect(engine.last.fen).toBe(gameBNext.fen);
+  });
+});

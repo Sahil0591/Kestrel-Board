@@ -2,14 +2,25 @@
 
 This is the source of truth for the web UI. The code must match it; when the UI changes, update this file in the same commit.
 
-Page title: **Kestrel Board**. v1 is live mode: a Lichess broadcast game analysed in the browser by Stockfish.
+Page title: **Kestrel Board**. Three pages share one title block: **Live** (a Lichess broadcast game analysed in the browser by Stockfish), **Play** (play the bot with an eval bar and feedback on your moves, never the best move) and **Review** (evaluation graph, turning points and "find a better move"). Play and Review run on Stockfish for now; Kestrel replaces it later through `web/src/engine/profiles.ts`.
+
+## Navigation
+
+- The app shell (`app/shell.ts`) owns the title block and the footer and swaps the page content. Hash routing: `#/live` (default), `#/play`, `#/review`; an empty or unknown hash shows Live (`routeFromHash`).
+- A text navigation row at the top of the title block, above the kicker: "Live · Play · Review", 14px, weight 600, ink colour, the dots muted. Real `<a href="#/...">` links inside `<nav aria-label="Pages">`; the active page has `aria-current="page"` and a 2px ink rule under it (`border-bottom`, 2px below the text). 16px gap from the nav row to the kicker.
+- Pages are created on first visit and kept. Switching away stops the page's engine work: Live keeps its broadcast stream open but stops the engine and leaves the theme alone, and re-analyses the current game when shown again; Play cancels the bot and the evaluator; Review stops its analysis and continues where it stopped.
+- The colour mode control stays at the right of the title block on every page. In Winning mode the theme follows the evaluation shown on the current page (Live: the engine; Play: the evaluator; Review: the analysed position on the board). Each page sets the theme from its own evaluation when it is shown.
+- Title block per page:
+  - Live: as below (kicker from the broadcast, H1 "{White} v {Black}").
+  - Play: kicker "Play · Level N", H1 "You v Kestrel" when you have White, "Kestrel v You" when you have Black.
+  - Review: kicker "Review", H1 "{White} v {Black}" of the loaded game, or "No game loaded".
 
 ## Layout (desktop)
 
 - **Page:** max-width 1200px, centred, padding 40px.
-- **Toolbar** (above the title block, 24px below it to the title): a small status line on the left (13px, muted: stream state and engine state with depth) and the round and game selectors on the right (Inter 13px, 1px ink border, no rounded corners). They wrap under each other on narrow screens.
+- **Toolbar** (Live only; above the title block, 24px below it to the title): a small status line on the left (13px, muted: stream state and engine state with depth) and the round and game selectors on the right (Inter 13px, 1px ink border, no rounded corners). They wrap under each other on narrow screens.
 - **Title block:**
-  - Kicker line: 13px, weight 600, uppercase, letter-spacing 0.12em, accent colour. Content: tour name, the location from the PGN `Site` header when it is a place (not a URL), then `Live` while the round is ongoing and the game unfinished, else the round name. Example: "World Championship 2026 · Geneva · Live".
+  - Navigation row (see Navigation), then the kicker line: 13px, weight 600, uppercase, letter-spacing 0.12em, accent colour. Content: tour name, the location from the PGN `Site` header when it is a place (not a URL), then `Live` while the round is ongoing and the game unfinished, else the round name. Example: "World Championship 2026 · Geneva · Live".
   - H1: both player names, "{White} v {Black}" (for example "Gukesh D v Javokhir Sindarov"), Space Grotesk 44px, weight 700, line-height 1.05.
   - Colour mode control at the right end of the block, bottom-aligned with the H1.
   - 16px padding, then a 2px rule in the ink colour under the block.
@@ -17,20 +28,56 @@ Page title: **Kestrel Board**. v1 is live mode: a Lichess broadcast game analyse
 - **Content row:** board column on the left, information column on the right, 48px apart.
   - **Board column:** `flex: 1 1 520px; max-width: 600px`. A 12px-wide vertical eval bar sits on the board's left edge with a 10px gap. Bar colours: black part #111318, white part #E4E8EE; White's share is at the bottom and its height is White's win% from the eval (`whiteWinPercent`, mates are 0 or 100). The height change animates for 0.4s (off under reduced motion).
   - **Information column:** `flex: 1 1 380px`, four sections stacked with exactly 32px between them. Each section starts with a heading (13px, weight 600, uppercase, letter-spacing 0.08em, muted colour) followed by a 10px gap.
-- **Footer:** a small muted line: "Chessnut pieces by Alexis Luengas (Apache 2.0) · Analysis by Stockfish (GPL-3.0, licence) via stockfish.js · Live games from the Lichess broadcast API · Source" with links to stockfishchess.org, the shipped GPL text (`/engine/COPYING.txt`) and the GitHub repository.
+- **Footer:** a small muted line on every page: "Chessnut pieces by Alexis Luengas (Apache 2.0) · Analysis by Stockfish (GPL-3.0, licence) via stockfish.js; Play and Review use Stockfish for now · Live games from the Lichess broadcast API · Source" with links to stockfishchess.org, the shipped GPL text (`/engine/COPYING.txt`) and the GitHub repository.
 
 ### Narrow screens
 
 - Below about 900px wide the information column wraps under the board (both take the full row; the board stays at most 600px wide). The vertical gap between board and information column is 32px.
 - At phone width (600px and below) the page padding drops to 16px, the H1 to 32px, the score to 56px and player names and clocks to 20px. The mode control spans the full width with equal buttons; the selectors take the full width. The 56px title gap is unchanged, so 56px > 32px still holds.
 
-## Information sections (in order)
+## Live: information sections (in order)
 
 1. **Evaluation.** The score from `formatScore` (for example `+0.32`, `#-3`) in Space Grotesk 72px, weight 700, line-height 0.9, letter-spacing -0.04em. Then the verdict sentence (15px, muted): `verdict` + `toMoveSentence`, for example "Slight edge to White. Black to move.". For a finished game the second sentence is the result ("Game over: draw."). Before the first engine output the score shows `0.00` in the muted colour and the verdict "Waiting for the engine.". On a new move the previous eval stays until the engine reports on the new position.
 2. **Players.** Two table rows with a 2px ink rule above the first and below the last and a 1px hairline between them. Each row: a 16px colour square (white with a 1px chipEdge border, or #111318 with a 1px chipEdge border), the name in Space Grotesk 24px weight 700, a "WHITE" or "BLACK" label (12px, weight 600, muted), and the clock right-aligned in Space Grotesk 24px. The side to move gets "· TO MOVE" and both its label and clock turn accent colour, weight 700.
    - Clocks show the latest `%clk` per player, formatted `h:mm:ss` from one hour up, else `m:ss` (`-:--` when the PGN has no clock). While the round is live and the result is `*`, the side to move's clock ticks down locally once a second, restarting from the broadcast value on every update.
 3. **Result prediction.** Heading "Result prediction · Estimate". Three rows: White player (name), Draw, Black player (name). Each row: a 10px colour square, the label, a 12px-high bar on the track colour, and the percentage right-aligned (weight 600). Bar colours: White = white with a 1px chipEdge border, Draw = draw colour, Black = #111318 with a 1px chipEdge border. In v1 the numbers come from `estimateWdl` (derived from the eval curve) and a note under the rows says "Estimated from the engine evaluation."
 4. **Moves.** SAN moves wrapping inline at 15px, move numbers muted (numbering follows the start FEN, `41...` when Black moves first), the latest move in the accent colour, weight 700, with `aria-current="true"`.
+
+## Play
+
+Same layout as Live (board column on the left with the eval bar, information column on the right, sections 32px apart), no toolbar. The board is movable for your side only and its orientation follows your side.
+
+1. **Game.**
+   - "Side" row: segmented control White / Black / Random. Before your first move a new side starts a new game at once; after that it applies from the next **New game**.
+   - "Strength" row: segmented control 1 to 8 (each button at least 44px wide). It applies to the bot's next move straight away and updates the kicker. Default level 4. Levels map to engine settings in `botSettings` (Stockfish `Skill Level` 0, 2, 5, 8, 11, 14, 17, 20 with movetime 200 ms rising evenly to 1000 ms; Kestrel later: `Skill Level` = level, depth = level, about 1000 ms).
+   - Buttons: **New game**, **Take back** (undoes your last move and the bot's reply, or only your move while the bot is thinking; disabled before your first move and after the game ends), **Resign** while the game runs, replaced by a **Review this game** link (`#/review`) once it has ended.
+   - Row labels: 13px, weight 600, uppercase, letter-spacing 0.08em, muted, 12px gap between rows.
+2. **Evaluation.** A "Show evaluation" checkbox (default on, 18px, ink accent), then the same score and verdict as Live. The second sentence is the side to move, or when the game is over the reason and the result: "Checkmate. Game over: White won.", "Stalemate. Game over: draw.", "Threefold repetition. ...", "Fifty-move rule. ...", "Insufficient material. ...", "You resigned. Game over: Black won.". With the evaluation hidden, the score and the eval bar are hidden (the bar keeps its space) and only that sentence shows; Winning mode then shows the `level` theme so the colours do not give the evaluation away.
+3. **Feedback** (an `aria-live="polite"` region) on your latest move, from the drop in your win% between the evaluator's score before and after it (`classifyMove`): 20 or more **Blunder**, 10 to under 20 **Mistake**, 5 to under 10 **Inaccuracy**, under 5 **Good move**. The label is Space Grotesk 32px (28px on phones), weight 700; under it one neutral muted sentence (`MOVE_CLASS_SENTENCES`), for example "Your winning chances dropped a lot. Look for what your opponent can do now.". While the scores are not known yet it says "Checking your move...", before your first move "Make a move to get feedback on it.". **Never** the best move, the engine line, arrows or hints about which piece to move.
+4. **Moves.** As in Live.
+
+- The bot waits at least 400 ms (`MIN_BOT_DELAY_MS`) from the start of its search before it moves.
+- Board: no legal move dots (`movable.showDests` off), no premoves, drawing off, no check highlight. The only highlighted squares are the last move (`kb-last`). The PV the engines send never reaches the DOM (contract test `training-no-hints.test.ts`).
+- **Promotion:** a picker under the board ("Promote to" label and a segmented control Queen / Rook / Bishop / Knight, 12px below the board, first button focused). Escape puts the pawn back. The same picker is used in Review.
+- When the game ends it is saved as the last game (`localStorage` key `kestrel-board:last-game`, JSON `{ pgn, white, black, result, playerColor, level, finishedAt }`, all access in try/catch). Names in the PGN: "You" and "Kestrel".
+
+## Review
+
+Same layout, no toolbar. The board shows the selected position with the last-move highlight; it is movable only while looking for a better move. Orientation: your side for a game from Play, White for a pasted PGN.
+
+1. **Evaluation.** A progress line (13px, muted, `role="status"`): "Analysing 12 / 80" while positions are analysed (one at a time, fixed depth `ANALYSIS_DEPTH`), then "Analysis complete at depth 14.". Under it the graph: inline SVG, full column width, 160px high, track-coloured background, a 1px `--hair` midline at 50%, White's win% as a 2px `--ink` line (it grows while the analysis runs), turning points as 4px-radius `--accent` dots and the current move as a 2px `--accent` vertical line. Clicking anywhere jumps to the nearest move (`xToPly`). The SVG has `role="img"` and an `aria-label`; the turning point list and the arrow keys are the keyboard path. Under the graph a muted line: "After 12... Qxd5 · -1.20 · Clear advantage to Black." (or "Start position"). Graph strokes and fills fade with the 3s colour fade.
+2. **Turning points.** Every move classified Mistake or Blunder (same thresholds), as a list between 2px ink rules with 1px hairlines: move number and SAN in Space Grotesk 20px, the class label right-aligned (12px uppercase, muted). Each row is a button (`aria-pressed` when selected, accent colour); selecting one shows the position before that move.
+3. **Find a better move.** With a turning point selected, play a move on the board. Its position is analysed at the same depth; within 5 win% of the engine's best (`isFoundIt`) shows **Found it** (the move stays on the board), otherwise **Not quite, try again** (the board goes back). Labels use the feedback style. **Show engine move** reveals "Engine move: Nf3" (SAN of the analysis `bestmove`) only when pressed.
+4. **Moves.** As in Live, but each move is a button that jumps to the position after it; the shown move is in the accent colour with `aria-current`. Left and Right arrow keys step through the game, Home and End jump to the start and the end (not while typing in a text field).
+5. **Load a game.** A textarea ("Paste a PGN here", 1px ink border) and a **Load PGN** button; an unreadable PGN shows a muted notice. `#/review` without a pasted game loads the last finished Play game; a game finished later than the shown one replaces it when Review is opened again.
+
+- Analysis results are cached per game (start FEN and moves) in a module-level `Map`, so returning to a game is instant.
+
+## Shared controls
+
+- Segmented controls (`ui/segmented.ts`: side, strength, promotion) look like the colour mode control: 2px ink border and dividers, 13px weight 600 uppercase, at least 44px tall, the pressed button filled with ink. Real `<button>`s with `aria-pressed` in a `role="group"` with an `aria-label`.
+- Text buttons (`.button`): the same type and height with a 2px ink border; disabled buttons use the muted colour. The "Review this game" link uses the same style.
+- Focus: a 2px accent outline, 2px offset, on every button, link and field.
 
 ## Colour modes and themes
 
@@ -58,7 +105,7 @@ Three themes, `white`, `level` and `black`, with the exact colours in `THEMES` (
 
 ## Board
 
-- Chessground, view only, white at the bottom, no coordinates, no border radius, 150ms piece animation.
+- Chessground, no coordinates, no border radius, 150ms piece animation. Live: view only, white at the bottom. Play and Review: movable (`movable.color` and `dests` from chessops `chessgroundDests`, `events.after`), no destination dots, no premoves; Play turns the board to your side.
 - Squares: light #E9EDF2, dark #8FA0B5 (`BOARD_COLORS`), drawn as a CSS conic-gradient checkerboard on `cg-board`.
 - Last move: light squares #BFD0FF, dark squares #7D9BF0. These are opaque, so chessground's own translucent `last-move` overlay is switched off; instead the two squares get `highlight.custom` classes `kb-last--light` or `kb-last--dark`, computed from the square key (a1 is dark), and the CSS paints the matching colour.
 - The board is `@lichess-org/chessground` 10 (the maintained successor of the deprecated `chessground` package). Only `chessground.base.css` is imported. The cburnett piece set and the brown board CSS are not shipped (checked: the built `dist/` has no cburnett data URIs).
@@ -77,33 +124,51 @@ Chessnut by Alexis Luengas, Apache 2.0, unmodified, in `web/public/pieces/` (`wK
 - Stockfish 19 from the `stockfish` npm package (nmrugg/stockfish.js, licence GPL-3.0, compatible with this project), **lite single-threaded** build (`stockfish-19-lite-single.js` + `.wasm`, about 1.9MB).
 - `web/scripts/copy-engine.mjs` (run by `predev` and `prebuild`) copies the worker script, its `.wasm` and the GPL text (`COPYING.txt`) to `web/public/engine/`, which is gitignored. The worker loads the `.wasm` from next to itself.
 - Single-threaded means no `SharedArrayBuffer`, so the host needs no COOP/COEP headers. `web/vercel.json` sets cache headers, `application/wasm` for the engine, and the `X-Content-Type-Options` and `Referrer-Policy` security headers.
-- The engine runs `go infinite` on every new position of the selected game, normalised to White's point of view.
+- Live runs `go infinite` on every new position of the selected game, normalised to White's point of view.
+- Play uses two engine workers: the bot (`go movetime` with `Skill Level`, only its `bestmove` is used) and the evaluator (full strength, `go depth 14`), which feeds the eval bar, the Evaluation block and the feedback. Review uses one analysis worker at the same depth. The engine choice for each lives in `engine/profiles.ts` (`PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT`, `ANALYSIS_DEPTH`).
 
 ## Not in scope
 
-No animated backgrounds, ink or paint effects. The 3s colour fade is the only page-level motion (plus the short eval bar height transition and chessground's piece slide, which is turned off under `prefers-reduced-motion: reduce`).
+No animated backgrounds, ink or paint effects. The 3s colour fade is the only page-level motion (plus the short eval bar height transition and chessground's piece slide, which is turned off under `prefers-reduced-motion: reduce`). No arrows, engine lines or move hints in Play.
 
 ## Code map
 
 | File | Implements |
 |---|---|
 | `web/index.html` | Page shell, `<title>Kestrel Board</title>`, initial `data-theme` and `kb-preload` |
-| `web/src/main.ts` | Entry: font and CSS imports, wiring of view, theme, engine, Lichess client and app |
-| `web/src/app/live.ts` | Live mode controller: round and game choice (`?round=`, `?game=`, fallbacks, notices), stream updates through `GameStore`, engine requests, clocks tick, kicker text, status line |
+| `web/src/main.ts` | Entry: font and CSS imports, theme, the app shell and the three page factories with their engines |
+| `web/src/app/shell.ts` | App shell: title block, footer, hash routing between pages, show and hide of pages |
+| `web/src/app/router.ts` | `Route`, `routeFromHash` (unknown falls back to Live), `hashForRoute` |
+| `web/src/app/live.ts` | Live mode controller: round and game choice (`?round=`, `?game=`, fallbacks, notices), stream updates through `GameStore`, engine requests, clocks tick, kicker text, status line, `setActive` when hidden |
+| `web/src/app/play.ts` | Play controller: game flow, bot and evaluator, feedback, take back, resign, end of game, saving the last game |
+| `web/src/app/review.ts` | Review controller: loading games, analysis with progress and cache, turning points, find a better move, keyboard navigation |
 | `web/src/app/follow.ts` | Stream follower with reconnect, exponential backoff and the 60s wait after HTTP 429, reconnect after 90s without data; `withRetry` for the initial requests (permanent 4xx errors are not retried) |
-| `web/src/engine/adapter.ts` | `EngineAdapter`: UCI over a Worker from an injected factory, handshake, `analyse` / `stop`, stop to bestmove to new position race, stale info dropped |
+| `web/src/engine/adapter.ts` | `EngineAdapter`: UCI over a Worker from an injected factory, handshake, `analyse` / `search` (`go depth / movetime / nodes`) / `stop`, stop to bestmove to new position race, stale info dropped, `setOption` and `newGame` queued behind a running search and followed by `isready` |
+| `web/src/engine/evaluator.ts` | `PositionEvaluator`: fixed-depth evaluation of positions one at a time, cached per FEN (score and best move only) |
+| `web/src/engine/profiles.ts` | Engine choice and settings: `EngineKind`, `createEngineWorker`, `botSettings`, `ANALYSIS_DEPTH`, `PLAY_BOT_ENGINE`, `ANALYSIS_ENGINE_DEFAULT` |
 | `web/src/engine/stockfish.ts` | Stockfish worker factory and URL |
 | `web/scripts/copy-engine.mjs` | Copies the Stockfish files into `public/engine/` |
-| `web/src/ui/view.ts` | Page layout and rendering of title block, toolbar, the four sections and footer |
-| `web/src/ui/board.ts` | Chessground wrapper and the light/dark last-move highlight |
+| `web/src/ui/view.ts` | Live page layout: toolbar and the four sections (standalone it also renders the title block and footer) |
+| `web/src/ui/titleBlock.ts` | Title block: navigation row, kicker, H1, colour mode control |
+| `web/src/ui/playView.ts` | Play page layout: Game, Evaluation, Feedback, Moves |
+| `web/src/ui/reviewView.ts` | Review page layout: graph, turning points, finder, moves, PGN box |
+| `web/src/ui/evalGraph.ts` | Review evaluation graph (SVG) |
+| `web/src/ui/segmented.ts` | Segmented control (side, strength, promotion) |
+| `web/src/ui/promotion.ts` | Promotion picker |
+| `web/src/ui/dom.ts` | DOM helpers, text buttons and the footer |
+| `web/src/ui/board.ts` | Chessground wrapper (view only or movable) and the light/dark last-move highlight |
 | `web/src/ui/evalBar.ts` | Eval bar and its height from win% |
 | `web/src/ui/clock.ts` | Clock formatting and local ticking (live rounds only) |
-| `web/src/ui/moves.ts` | Moves list rendering |
+| `web/src/ui/moves.ts` | Moves list rendering (clickable in Review) |
 | `web/src/ui/modeControl.ts` | Colour mode segmented control |
 | `web/src/ui/theme.ts` | `ThemeController`: mode, persistence, `ThemeStabilizer`, `data-theme` on `<html>` |
 | `web/src/ui/themeCss.ts` | CSS variables generated from `THEMES`, `BOARD_COLORS` and `BAR_COLORS` |
 | `web/src/styles/main.css` | Layout, typography, fade, reduced motion, board colours, responsive rules |
 | `web/src/styles/pieces.css` | Chessnut piece images for chessground |
 | `web/src/lib/` | Eval maths, UCI parsing and command builders, themes and verdicts (pure, contract tested) |
+| `web/src/lib/classify.ts` | Move classes from the win% drop, `isFoundIt`, labels and neutral sentences (contract tested) |
+| `web/src/lib/game.ts` | `ChessGame` on chessops: legal moves, SAN, undo, end of game including threefold repetition, PGN export |
+| `web/src/lib/savedGame.ts` | Last finished game in `localStorage` |
+| `web/src/lib/graph.ts` | Graph geometry: ply to x, click to ply, win% to y, line path |
 | `web/src/live/` | Lichess broadcast client, PGN parsing, stream splitting, `GameStore` |
 | `web/vercel.json` | Static Vercel config (root `web`, framework vite, output `dist`, cache and security headers) |

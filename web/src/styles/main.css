@@ -38,6 +38,13 @@
   transition: none !important;
 }
 
+/* SVG strokes and fills (the Review graph) fade with the rest. */
+:root .graph * {
+  transition:
+    fill var(--fade),
+    stroke var(--fade);
+}
+
 /* The eval bar only animates its height, briefly. */
 :root .eval-bar__white {
   transition: height 0.4s ease;
@@ -64,6 +71,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* Hidden stays hidden whatever display a class sets (pages, toolbar, buttons). */
+[hidden] {
+  display: none !important;
 }
 
 html {
@@ -135,6 +147,37 @@ a {
 
 /* -------------------------------------------------------------- title block */
 
+/* Page navigation, at the top of the title block above the kicker. */
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.site-nav__link {
+  color: var(--ink);
+  text-decoration: none;
+  padding-bottom: 2px;
+  border-bottom: 2px solid transparent;
+}
+
+.site-nav__link[aria-current='page'] {
+  border-bottom-color: var(--ink);
+}
+
+.site-nav__sep {
+  color: var(--muted);
+}
+
+/* An empty top slot (Play, Review) takes no space. */
+.page-top:empty {
+  display: none;
+}
+
 .title-block {
   display: flex;
   align-items: flex-end;
@@ -198,6 +241,12 @@ a {
 }
 
 .mode-control__button:focus-visible,
+.segmented__button:focus-visible,
+.button:focus-visible,
+.turning-point:focus-visible,
+.moves__san--button:focus-visible,
+.pgn-input:focus-visible,
+.toggle input:focus-visible,
 .select:focus-visible,
 a:focus-visible {
   outline: 2px solid var(--accent);
@@ -463,6 +512,258 @@ a:focus-visible {
   font-weight: 700;
 }
 
+/* Moves as buttons (Review) */
+
+.moves__san--button {
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Controls (Play: Game section; Review: finder and PGN) */
+
+.control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.control-row + .control-row {
+  margin-top: 12px;
+}
+
+.control-label {
+  min-width: 5.5em;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  border: 2px solid var(--ink);
+}
+
+.segmented__button,
+.button {
+  min-height: 44px;
+  padding: 0 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.segmented__button + .segmented__button {
+  border-left: 2px solid var(--ink);
+}
+
+.segmented--levels .segmented__button {
+  min-width: 44px;
+  padding: 0 8px;
+}
+
+.segmented__button[aria-pressed='true'] {
+  background-color: var(--ink);
+  color: var(--bg);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid var(--ink);
+  text-decoration: none;
+}
+
+.button[hidden] {
+  display: none;
+}
+
+.button:disabled,
+.segmented__button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.toggle input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.promotion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.promotion[hidden] {
+  display: none;
+}
+
+/* Feedback (Play) and the finder (Review) */
+
+.feedback__label {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.feedback__text {
+  margin: 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.engine-move {
+  margin: 12px 0 0;
+  font-weight: 600;
+}
+
+.finder + .control-row {
+  margin-top: 12px;
+}
+
+/* Review graph */
+
+.graph-status {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.graph {
+  width: 100%;
+  height: 160px;
+}
+
+.graph__svg {
+  display: block;
+  width: 100%;
+  height: 160px;
+  cursor: pointer;
+}
+
+.graph__hit {
+  fill: var(--track);
+}
+
+.graph__mid {
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+
+.graph__line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.graph__dot {
+  fill: var(--accent);
+}
+
+.graph__current {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+/* Review turning points */
+
+.turning-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+
+.turning-list li + li {
+  border-top: 1px solid var(--hair);
+}
+
+.turning-point {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.turning-point__move {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.turning-point__class {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.turning-point[aria-pressed='true'] .turning-point__move,
+.turning-point[aria-pressed='true'] .turning-point__class {
+  color: var(--accent);
+}
+
+/* Review PGN box */
+
+.pgn-input {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 8px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 13px;
+  resize: vertical;
+}
+
 /* Footer */
 
 .site-footer {
@@ -540,5 +841,9 @@ a:focus-visible {
   .selectors,
   .select {
     width: 100%;
+  }
+
+  .feedback__label {
+    font-size: 28px;
   }
 }

@@ -15,3 +15,7 @@ __pycache__/
 coverage/
 .vercel/
 .env*
+
+# agent orchestration (local only)
+.agent/
+.claude/worktrees/

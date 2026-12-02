@@ -6,9 +6,25 @@
 // sends `stop`, then waits for that search's `bestmove` before sending the
 // new `position` + `go`. Info lines that arrive in between belong to the old
 // position and are dropped, so the UI never shows a stale evaluation.
+//
+// `analyse` runs `go infinite`; `search` runs a bounded `go depth / movetime /
+// nodes` and reports its `bestmove`. Both follow the same rules. Options and
+// `ucinewgame` sent after the handshake wait until no search is running, are
+// followed by `isready`, and the next `go` waits for its `readyok`.
 
 import { evaluationFromInfo } from '../lib/eval';
-import { goInfinite, isReady, parseUciLine, positionFen, setOption, stop, uci } from '../lib/uci';
+import {
+  goInfinite,
+  goLimits,
+  isReady,
+  parseUciLine,
+  positionFen,
+  setOption,
+  stop,
+  uci,
+  uciNewGame,
+  type SearchLimits,
+} from '../lib/uci';
 import type { Color, Evaluation, UciInfo } from '../types';
 
 /** The part of `Worker` the adapter uses. */
@@ -31,9 +47,13 @@ export interface EngineAdapterOptions {
 export type InfoListener = (evaluation: Evaluation, info: UciInfo) => void;
 export type BestmoveListener = (move: string | null) => void;
 
+export type { SearchLimits };
+
 interface SearchRequest {
   fen: string;
   turn: Color;
+  /** The `go` command for this search. */
+  go: string;
   onInfo: InfoListener;
   onBestmove?: BestmoveListener;
 }
@@ -59,6 +79,10 @@ export class EngineAdapter {
   private stopping = false;
   /** The search to start once the engine is idle and ready. */
   private pending: SearchRequest | null = null;
+  /** Commands (options, ucinewgame) waiting for the engine to be idle. */
+  private queued: string[] = [];
+  /** `isready` sent after queued commands whose `readyok` has not arrived. */
+  private awaitingReady = 0;
 
   constructor(factory: WorkerFactory, options: EngineAdapterOptions = {}) {
     this.factory = factory;
@@ -111,8 +135,45 @@ export class EngineAdapter {
    * `onInfo` only ever sees exact, White-POV evaluations of this position.
    */
   analyse(fen: string, onInfo: InfoListener, onBestmove?: BestmoveListener): void {
+    this.request(fen, goInfinite(), onInfo, onBestmove);
+  }
+
+  /**
+   * Bounded search of `fen` (`go depth / movetime / nodes`, whichever limits
+   * are given). Replaces any running or queued search like `analyse`;
+   * `onBestmove` gets the engine's move when the search finishes by itself.
+   */
+  search(
+    fen: string,
+    limits: SearchLimits,
+    onInfo: InfoListener,
+    onBestmove?: BestmoveListener,
+  ): void {
+    this.request(fen, goLimits(limits), onInfo, onBestmove);
+  }
+
+  /**
+   * Sets a UCI option. Before the handshake it is sent with the constructor
+   * options; afterwards it waits for any running search to finish (it does
+   * not stop it) and the next search waits for the engine's `readyok`.
+   */
+  setOption(name: string, value: string | number | boolean): void {
+    this.command(setOption(name, value));
+  }
+
+  /** Sends `ucinewgame`, queued like `setOption`. */
+  newGame(): void {
+    this.command(uciNewGame());
+  }
+
+  private request(
+    fen: string,
+    go: string,
+    onInfo: InfoListener,
+    onBestmove: BestmoveListener | undefined,
+  ): void {
     if (this.phase === 'failed' || this.phase === 'destroyed') return;
-    const request: SearchRequest = { fen, turn: turnFromFen(fen), onInfo };
+    const request: SearchRequest = { fen, turn: turnFromFen(fen), go, onInfo };
     if (onBestmove) request.onBestmove = onBestmove;
     this.pending = request;
     if (this.phase === 'created') {
@@ -137,6 +198,8 @@ export class EngineAdapter {
   destroy(): void {
     this.pending = null;
     this.current = null;
+    this.queued = [];
+    this.awaitingReady = 0;
     if (this.worker) {
       this.worker.onmessage = null;
       this.worker.onerror = null;
@@ -154,14 +217,34 @@ export class EngineAdapter {
     }
   }
 
+  private command(cmd: string): void {
+    if (this.phase === 'failed' || this.phase === 'destroyed') return;
+    this.queued.push(cmd);
+    if (this.phase === 'created') {
+      this.init().catch(() => undefined);
+      return;
+    }
+    // During the handshake the queue is sent right after `uciok`.
+    if (this.phase === 'ready' && !this.current) this.flushQueued();
+  }
+
+  /** Sends the queued commands and one `isready`. Only call while idle. */
+  private flushQueued(): void {
+    if (this.queued.length === 0) return;
+    for (const cmd of this.queued) this.send(cmd);
+    this.queued = [];
+    this.awaitingReady += 1;
+    this.send(isReady());
+  }
+
   private startPending(): void {
     const next = this.pending;
-    if (!next) return;
+    if (!next || this.awaitingReady > 0) return;
     this.pending = null;
     this.current = next;
     this.stopping = false;
     this.send(positionFen(next.fen));
-    this.send(goInfinite());
+    this.send(next.go);
   }
 
   private onLine(data: unknown): void {
@@ -183,13 +266,22 @@ export class EngineAdapter {
         for (const [name, value] of Object.entries(this.opts.options ?? {})) {
           this.send(setOption(name, value));
         }
+        for (const cmd of this.queued) this.send(cmd);
+        this.queued = [];
         this.send(isReady());
         return;
       case 'readyok':
+        if (this.phase === 'ready' && this.awaitingReady > 0) {
+          this.awaitingReady -= 1;
+          if (!this.current) this.startPending();
+          return;
+        }
         if (this.phase !== 'handshake') return;
         this.phase = 'ready';
         for (const w of this.readyWaiters) w.resolve();
         this.readyWaiters = [];
+        // Commands that arrived between uciok and readyok.
+        this.flushQueued();
         this.startPending();
         return;
       case 'info': {
@@ -207,6 +299,8 @@ export class EngineAdapter {
         const wasStopping = this.stopping;
         this.current = null;
         this.stopping = false;
+        // Options queued during the search go first; the next `go` waits for readyok.
+        this.flushQueued();
         if (!wasStopping) search.onBestmove?.(msg.move);
         this.startPending();
         return;
@@ -221,6 +315,8 @@ export class EngineAdapter {
     this.phase = 'failed';
     this.current = null;
     this.pending = null;
+    this.queued = [];
+    this.awaitingReady = 0;
     this.rejectWaiters(new Error(message));
     this.opts.onError?.(message);
   }
