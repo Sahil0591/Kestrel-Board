@@ -1,6 +1,6 @@
 // Clock text and local ticking. Lichess broadcasts only send the `%clk`
-// recorded with each move, so between updates the side to move's clock is
-// counted down locally, restarting from the broadcast value on every update.
+// recorded with each move (the time left right after it), so the side to
+// move's clock is counted down locally from when that move was played.
 
 import type { Clocks, Color, GameResult } from '../types';
 
@@ -32,15 +32,16 @@ export class ClockTicker {
   };
 
   /**
-   * New broadcast data: restart the local countdown from these values. Clocks
-   * only tick while the round is live (`roundLive`) and the game is unfinished.
+   * New broadcast data: count the side to move down from these values,
+   * starting at `sinceMs` (when the last move was played). Clocks only tick
+   * while the round is live (`roundLive`) and the game is unfinished.
    */
-  reset(clocks: Clocks, turn: Color, result: GameResult, nowMs: number, roundLive = true): void {
+  reset(clocks: Clocks, turn: Color, result: GameResult, sinceMs: number, roundLive = true): void {
     this.base = {
       clocks: { ...clocks },
       turn,
       running: roundLive && result === '*',
-      sinceMs: nowMs,
+      sinceMs,
     };
   }
 

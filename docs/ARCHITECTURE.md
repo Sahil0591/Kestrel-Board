@@ -49,7 +49,7 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/lib/eval.ts` | Win% curve, flip to White's point of view, score formatting, W/D/L estimate from the eval |
 | `web/src/lib/uci.ts` | Parses engine output lines (`info`, `bestmove`, ...) and builds UCI commands |
 | `web/src/lib/theme.ts` | Theme palette, colour modes, verdict text, anti-flicker theme stabiliser |
-| `web/src/live/client.ts` | Lichess broadcast client: active and past rounds from one request (`listRounds`), round PGN, live PGN stream with an idle timeout |
+| `web/src/live/client.ts` | Lichess broadcast client: active and past rounds from one request (`listRounds`), round PGN, per-game think times (`fetchThinkTimes`), live PGN stream with an idle timeout |
 | `web/src/live/stream.ts` | Splits a streamed PGN into complete games across chunk boundaries |
 | `web/src/live/pgn.ts` | Parses a game PGN with chessops: moves, FEN, `[%clk]` clocks |
 | `web/src/live/store.ts` | Keeps the latest state of every game in the round |
@@ -104,7 +104,7 @@ sequenceDiagram
 Notes:
 - The stream is only as live as the official feed; some events delay moves on purpose.
 - Engine scores are from the side to move's view: flip the sign when Black is to move.
-- Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams. Lichess sends a newline keep-alive after 60 s of silence, so a stream that receives nothing for 90 s is treated as dead and reconnected with backoff. An unknown or missing round (HTTP 4xx other than 429) is not retried: the app falls back to the first active round, else the latest past one, and says so.
+- Endpoints used: `GET /api/broadcast/top` (active rounds), `GET /api/broadcast/round/{id}.pgn` (current round PGN), `GET /api/broadcast/-/-/{id}` (round JSON, read only for each ongoing game's `thinkTime`) and `GET /api/stream/broadcast/round/{id}.pgn` (live stream, which re-sends a game's full PGN whenever it changes). A `%clk` is the time left right after a move, so on load each clock counts down from when its last move was played (now minus `thinkTime`, used only when the JSON position matches the PGN), and afterwards from the moment a new move arrives. They allow CORS and work without a token, but anonymous use is rate-limited, so the app must cope with HTTP 429 and dropped streams. Lichess sends a newline keep-alive after 60 s of silence, so a stream that receives nothing for 90 s is treated as dead and reconnected with backoff. An unknown or missing round (HTTP 4xx other than 429) is not retried: the app falls back to the first active round, else the latest past one, and says so.
 
 ## 3. Play mode (play the bot)
 

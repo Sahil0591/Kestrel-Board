@@ -125,6 +125,39 @@ describe('BroadcastClient.fetchRoundGames', () => {
   });
 });
 
+describe('BroadcastClient.fetchThinkTimes', () => {
+  it('reads the think time and position from the round JSON', async () => {
+    const body = {
+      round: { id: 'NSnLQ0A3' },
+      games: [
+        {
+          id: 'hqERUWu1',
+          fen: 'r1bq1rk1/pp3pp1/2n2b1p/8/3pN3/3B1N2/PPP2PPP/R2QR1K1 b - - 1 14',
+          thinkTime: 173,
+          status: '*',
+        },
+        { id: 'done1234', fen: '8/8/8/8/8/8/8/K6k w - - 0 60', status: '1-0' },
+        { id: 'bad', thinkTime: 'x' },
+        null,
+      ],
+    };
+    const { fetch, calls } = fakeFetch(() => new Response(JSON.stringify(body)));
+    const times = await new BroadcastClient({ fetch }).fetchThinkTimes('NSnLQ0A3');
+    expect(calls[0]?.url).toBe('https://lichess.org/api/broadcast/-/-/NSnLQ0A3');
+    expect([...times]).toEqual([
+      [
+        'hqERUWu1',
+        { position: 'r1bq1rk1/pp3pp1/2n2b1p/8/3pN3/3B1N2/PPP2PPP/R2QR1K1 b', seconds: 173 },
+      ],
+    ]);
+  });
+
+  it('rejects with the HTTP status', async () => {
+    const { fetch } = fakeFetch(() => new Response('', { status: 429 }));
+    await expect(new BroadcastClient({ fetch }).fetchThinkTimes('x')).rejects.toThrow(/HTTP 429/);
+  });
+});
+
 describe('BroadcastClient.streamRound', () => {
   it('reads the body stream and reports each game as it completes', async () => {
     const text = fixture('stream-round.pgn');

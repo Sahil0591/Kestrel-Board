@@ -2,8 +2,8 @@
 // re-analyses every new position of the selected game with the engine.
 
 import type { EngineAdapter } from '../engine';
-import type { BroadcastClient, TopRounds } from '../live';
-import { GameStore } from '../live';
+import type { BroadcastClient, ThinkTime, TopRounds } from '../live';
+import { GameStore, positionKey } from '../live';
 import type { BroadcastGame, BroadcastRound, ColorMode, Evaluation } from '../types';
 import { ClockTicker } from '../ui/clock';
 import type { ThemeController } from '../ui/theme';
@@ -23,7 +23,10 @@ export function missingRoundText(roundId: string, err: unknown, next?: Broadcast
     : `${what}, and no other broadcasts are available right now.`;
 }
 
-export type LiveClient = Pick<BroadcastClient, 'listRounds' | 'fetchRoundGames' | 'streamRound'>;
+export type LiveClient = Pick<
+  BroadcastClient,
+  'listRounds' | 'fetchRoundGames' | 'fetchThinkTimes' | 'streamRound'
+>;
 export type LiveEngine = Pick<EngineAdapter, 'analyse' | 'stop' | 'init' | 'name'>;
 
 export interface LiveAppDeps {
@@ -93,6 +96,12 @@ export class LiveApp {
   private readonly now: () => number;
   private readonly store = new GameStore();
   private readonly ticker = new ClockTicker();
+  /**
+   * Per game: when the side to move's clock started running, i.e. when the
+   * last move was played. The PGN `%clk` is the time left at that moment, so
+   * the shown clock is that minus the time since.
+   */
+  private readonly clockSince = new Map<string, number>();
   private rounds: BroadcastRound[] = [];
   private round: BroadcastRound | undefined;
   private gameId: string | undefined;
@@ -236,10 +245,15 @@ export class LiveApp {
     this.round = round;
     this.d.view.setRounds(this.rounds, round.id);
     this.store.clear();
+    this.clockSince.clear();
     this.gameId = undefined;
     this.streamStatus = 'Loading games...';
     this.renderStatus();
 
+    // Best effort: without think times, clocks count from when the page loaded.
+    const thinkTimes = this.d.client
+      .fetchThinkTimes(round.id)
+      .catch(() => new Map<string, ThinkTime>());
     let games: BroadcastGame[];
     try {
       games =
@@ -268,8 +282,16 @@ export class LiveApp {
       this.renderStatus();
       return;
     }
+    const think = await thinkTimes;
     if (abort.signal.aborted) return;
-    for (const g of games) this.store.upsert(g);
+    const now = this.now();
+    for (const g of games) {
+      this.store.upsert(g);
+      // Only trust a think time taken in the same position as the PGN.
+      const t = think.get(g.id);
+      const seconds = t && t.position === positionKey(g.fen) ? t.seconds : 0;
+      this.clockSince.set(g.id, now - seconds * 1000);
+    }
     const game = pickGame(this.store.list(), wantedGame);
     this.d.view.setGames(this.store.list(), game?.id);
     if (game) this.selectGame(game.id);
@@ -306,7 +328,10 @@ export class LiveApp {
 
   private onStreamGame(game: BroadcastGame): void {
     const prev = this.store.get(game.id);
-    const { changed } = this.store.upsert(game);
+    const { changed, newMoves } = this.store.upsert(game);
+    // A new move starts the other side's clock now. A re-sent game (stream
+    // start, reconnect) keeps counting from when its last move was played.
+    if (newMoves || !this.clockSince.has(game.id)) this.clockSince.set(game.id, this.now());
     if (!changed) return;
     // Rebuild the game list only when an entry's label changes.
     if (!prev || prev.result !== game.result) {
@@ -326,7 +351,8 @@ export class LiveApp {
     view.setGame(game);
     // Clocks only tick in a live round (not in a finished or past fallback one).
     const roundLive = this.round?.ongoing ?? true;
-    this.ticker.reset(game.clocks, game.turn, game.result, this.now(), roundLive);
+    const since = this.clockSince.get(game.id) ?? this.now();
+    this.ticker.reset(game.clocks, game.turn, game.result, since, roundLive);
     view.setClocks(this.ticker.at(this.now()));
     view.setEvaluation(this.lastEval, game.turn, game.result);
     if (!this.active || this.analysedFen === game.fen) return;
