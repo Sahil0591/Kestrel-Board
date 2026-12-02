@@ -179,14 +179,24 @@ flowchart TB
     SEARCH -->|info / bestmove| UCI
 ```
 
-Source layout in `engine/src/` (placeholders until v2, each documented with the version that fills it in):
+Source layout in `engine/src/` (modules still marked as placeholders are documented with the version that fills them in):
 
-| Module | Diagram box |
-|---|---|
-| `uci.rs` | UCI loop (answers `uci`, `isready`, `quit` today) |
-| `board/mod.rs`, `board/zobrist.rs` | Board, bitboards + Zobrist hash |
-| `movegen.rs` | Move generation |
-| `search/mod.rs`, `search/alphabeta.rs`, `search/ordering.rs`, `search/tt.rs`, `search/qsearch.rs` | Search, alpha-beta, move ordering, transposition table, quiescence |
-| `eval/mod.rs`, `eval/hce.rs`, `eval/nnue.rs` | Evaluation, hand-crafted (v2), NNUE (v3) |
+| Module | Diagram box | What it does |
+|---|---|---|
+| `uci.rs` | UCI loop | Answers `uci`, `isready`, `quit` today |
+| `board/mod.rs` | Board | `Board`: bitboards per piece type and colour, mailbox, side to move, castling, en passant, move counters, incremental Zobrist hash; make and unmake (internal undo stack), null moves, check detection, insufficient material, repetition count (looks back only `halfmove_clock` plies and never past a null move) |
+| `board/types.rs`, `board/bitboard.rs`, `board/moves.rs` | Board | `Square`, `Color`, `PieceType`, `Piece`, `CastlingRights`; `Bitboard` (u64 newtype, popcount, lsb iteration); `Move` (16 bits: from, to, 4 flag bits; UCI output such as `e7e8q`, castling as `e1g1`) |
+| `board/fen.rs` | Board | FEN parsing with `FenError`, FEN printing |
+| `board/attacks.rs`, `board/magics.rs` | Board | Knight, king and pawn attacks as compile-time tables; bishop, rook and queen attacks via fancy magic bitboards; `between` and `line` tables. Slider tables are filled once on first use (`OnceLock`, about 1 ms) |
+| `board/zobrist.rs` | Zobrist hash | Keys from a fixed-seed splitmix64 generator, computed at compile time |
+| `movegen.rs` | Move generation | Stack `MoveList` (256 slots); `generate_legal` and `generate_noisy` (captures plus queen promotions) using check and pin masks |
+| `perft.rs` | Move generation | `perft` (bulk counting at depth 1) and `perft_divide` |
+| `search/mod.rs`, `search/alphabeta.rs`, `search/ordering.rs`, `search/tt.rs`, `search/qsearch.rs` | Search | Placeholders (v2): alpha-beta, move ordering, transposition table, quiescence |
+| `eval/mod.rs`, `eval/hce.rs`, `eval/nnue.rs` | Evaluation | Placeholders: hand-crafted (v2), NNUE (v3) |
 
-Move generation is verified with **perft** against published node counts before anything else is built on top of it.
+Notes:
+- **Zobrist en passant convention (Polyglot style):** the en passant file is hashed only when a pawn of the side to move attacks the en passant square. The board itself keeps the en passant square after every double push, as in FEN, so `to_fen` round-trips. `from_fen` and the incremental updates in `make_move` use the same rule, and `compute_hash_from_scratch` checks it in tests.
+- **Magics** were found offline by a trial-and-error search over sparse random numbers from a fixed-seed xorshift generator and are hard-coded in `board/magics.rs`. Regenerate them with `cargo test --release --lib print_magics -- --ignored --nocapture`. Building the tables asserts that every magic maps each occupancy to the right attack set.
+- **Legality:** king moves are tested with the king removed from the occupancy; in double check only the king moves; otherwise moves are masked by the check mask (capture or block) and pinned pieces by the line through their king. En passant is verified by recomputing attacks on the king after both pawns move (covers the horizontal pin case).
+
+Move generation is verified with **perft** against published node counts (`engine/tests/contract/perft.rs`) before anything else is built on top of it. Deeper counts, including start position depth 6, run with `cargo test --release -- --ignored` (start position perft(6) takes about 0.5 s, roughly 240 Mnps, on the development machine).
