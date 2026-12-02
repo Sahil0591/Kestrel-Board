@@ -50,10 +50,11 @@ gantt
 
 - [x] Board representation (bitboards) + Zobrist hashing
 - [x] Legal move generation, passing perft suites
-- [ ] Alpha-beta, iterative deepening, quiescence
-- [ ] Move ordering + transposition table
-- [ ] Hand-crafted eval (material + piece-square tables)
-- [ ] UCI protocol, tested in Cute Chess
+- [x] Alpha-beta, iterative deepening, quiescence
+- [x] Move ordering + transposition table
+- [x] Hand-crafted eval (material + piece-square tables)
+- [x] UCI protocol, contract tested over the real binary; skill levels 1 to 8; `kestrel bench`
+- [ ] Match in fastchess or Cute Chess with `scripts/engine-match.sh` (needs a match runner installed)
 - [ ] Compile to WASM, swap out Stockfish
 - [x] Play mode (training): adjustable strength, mistake alerts, no best moves
 - [x] Post-game review: eval graph, turning points, reveal on request

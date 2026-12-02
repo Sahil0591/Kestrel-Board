@@ -1,6 +1,483 @@
-//! Search: iterative deepening alpha-beta and its helpers (v2).
+//! Search: iterative deepening over a negamax alpha-beta (PVS) search with quiescence, a
+//! transposition table, killer and history move ordering, check extensions, null-move pruning
+//! and late move reductions.
+//!
+//! The search is synchronous and single-threaded so it also runs in the browser
+//! (`wasm32-unknown-unknown`). It polls a stop flag and the clock every 2048 nodes. Two entry
+//! points share the same code: [`Searcher::search`] runs a whole `go` command, and
+//! [`Searcher::iterate`] runs a single iteration at a given depth, so a host without threads can
+//! drive iterative deepening in time slices and stay responsive to `stop`.
 
 pub mod alphabeta;
 pub mod ordering;
 pub mod qsearch;
 pub mod tt;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::board::{Board, Color, Move};
+use crate::clock::now_ms;
+use crate::eval::{Evaluator, Hce};
+use tt::Tt;
+
+/// Score of being mated right now; a mate in `n` plies scores `MATE - n`.
+pub const MATE: i32 = 32_000;
+/// Larger than any reachable score.
+pub const INF: i32 = 32_001;
+/// Maximum search depth in plies.
+pub const MAX_PLY: usize = 128;
+/// Scores at or above this (in absolute value) are mate scores.
+pub const MATE_BOUND: i32 = MATE - MAX_PLY as i32;
+/// Strongest `Skill Level`.
+pub const MAX_SKILL: u8 = 8;
+
+/// Limits of one `go` command. All `None` and `infinite == false` means "search until stopped".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Maximum depth in plies.
+    pub depth: Option<u32>,
+    /// Exact time to spend, in milliseconds.
+    pub movetime: Option<u64>,
+    /// White's remaining time in milliseconds.
+    pub wtime: Option<u64>,
+    /// Black's remaining time in milliseconds.
+    pub btime: Option<u64>,
+    /// White's increment per move in milliseconds.
+    pub winc: Option<u64>,
+    /// Black's increment per move in milliseconds.
+    pub binc: Option<u64>,
+    /// Moves until the next time control.
+    pub movestogo: Option<u32>,
+    /// Maximum number of nodes.
+    pub nodes: Option<u64>,
+    /// Search until `stop`.
+    pub infinite: bool,
+}
+
+impl Limits {
+    /// True if nothing limits the search (it runs until stopped).
+    pub fn is_unbounded(&self) -> bool {
+        self.depth.is_none()
+            && self.movetime.is_none()
+            && self.wtime.is_none()
+            && self.btime.is_none()
+            && self.nodes.is_none()
+    }
+
+    /// Soft and hard time budgets in milliseconds for `side`: no new iteration starts after the
+    /// soft one, and the search aborts at the hard one. `None` means no time limit.
+    pub fn time_budget(&self, side: Color) -> Option<(f64, f64)> {
+        if self.infinite {
+            return None;
+        }
+        if let Some(mt) = self.movetime {
+            return Some((mt as f64, mt as f64));
+        }
+        let (time, inc) = match side {
+            Color::White => (self.wtime?, self.winc.unwrap_or(0)),
+            Color::Black => (self.btime?, self.binc.unwrap_or(0)),
+        };
+        let time = time as f64;
+        let inc = inc as f64;
+        let moves = self.movestogo.map_or(30.0, |m| m.clamp(1, 30) as f64);
+        // At most a third of the clock and never closer than 50 ms to zero; on a nearly empty
+        // clock, half of what is left.
+        let hard = if time > 150.0 {
+            (time / 3.0).min(time - 50.0)
+        } else {
+            (time / 2.0).max(1.0)
+        };
+        let soft = (time / moves + inc / 2.0).min(hard);
+        Some((soft, hard))
+    }
+}
+
+/// A search score as UCI prints it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UciScore {
+    /// Centipawns from the side to move's point of view.
+    Cp(i32),
+    /// Mate in this many moves (negative: the side to move gets mated).
+    Mate(i32),
+}
+
+impl UciScore {
+    /// Converts an internal score.
+    pub fn from_internal(score: i32) -> UciScore {
+        if score >= MATE_BOUND {
+            UciScore::Mate((MATE - score + 1) / 2)
+        } else if score <= -MATE_BOUND {
+            UciScore::Mate(-(MATE + score) / 2)
+        } else {
+            UciScore::Cp(score)
+        }
+    }
+}
+
+impl std::fmt::Display for UciScore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UciScore::Cp(cp) => write!(f, "cp {cp}"),
+            UciScore::Mate(n) => write!(f, "mate {n}"),
+        }
+    }
+}
+
+/// Result of one completed iteration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IterationResult {
+    /// Depth of the iteration.
+    pub depth: u32,
+    /// Deepest ply reached (quiescence included).
+    pub seldepth: u32,
+    /// Score of `best_move` from the side to move's point of view (internal units).
+    pub score: i32,
+    /// The move to play.
+    pub best_move: Move,
+    /// Principal variation, starting with `best_move`.
+    pub pv: Vec<Move>,
+    /// Nodes searched since the last [`Searcher::reset_nodes`].
+    pub nodes: u64,
+}
+
+/// What the search reports after each completed iteration (the UCI `info` line).
+#[derive(Clone, Debug)]
+pub struct SearchInfo {
+    /// The iteration's result.
+    pub iteration: IterationResult,
+    /// Milliseconds since the search started.
+    pub time_ms: u64,
+}
+
+impl SearchInfo {
+    /// The UCI `info` line.
+    pub fn to_uci(&self) -> String {
+        let it = &self.iteration;
+        let nps = (it.nodes * 1000)
+            .checked_div(self.time_ms)
+            .unwrap_or(it.nodes * 1000);
+        let pv: Vec<String> = it.pv.iter().map(|m| m.to_uci()).collect();
+        format!(
+            "info depth {} seldepth {} score {} nodes {} nps {} time {} pv {}",
+            it.depth,
+            it.seldepth,
+            UciScore::from_internal(it.score),
+            it.nodes,
+            nps,
+            self.time_ms,
+            pv.join(" ")
+        )
+    }
+}
+
+/// Final result of [`Searcher::search`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchResult {
+    /// The move to play, or `None` when the position has no legal moves.
+    pub best_move: Option<Move>,
+    /// Score of the last completed iteration (internal units, side to move's view).
+    pub score: i32,
+    /// Depth of the last completed iteration (0 if none completed).
+    pub depth: u32,
+    /// Total nodes searched.
+    pub nodes: u64,
+    /// Principal variation of the last completed iteration.
+    pub pv: Vec<Move>,
+}
+
+/// The search state that survives between searches: transposition table, killers, history
+/// and the evaluator.
+pub struct Searcher {
+    pub(crate) tt: Tt,
+    pub(crate) killers: Vec<[Move; 2]>,
+    pub(crate) history: [[[i32; 64]; 64]; 2],
+    pub(crate) evaluator: Box<dyn Evaluator>,
+    pub(crate) skill: u8,
+    // Per-iteration state.
+    pub(crate) nodes: u64,
+    pub(crate) seldepth: usize,
+    pub(crate) aborted: bool,
+    pub(crate) deadline: Option<f64>,
+    pub(crate) node_limit: Option<u64>,
+    pub(crate) pv_table: Vec<[Move; MAX_PLY]>,
+    pub(crate) pv_len: [usize; MAX_PLY],
+    /// Best root move found so far in the running iteration (fallback when aborted).
+    pub(crate) root_best: Option<(Move, i32)>,
+}
+
+impl Default for Searcher {
+    fn default() -> Searcher {
+        Searcher::new(tt::DEFAULT_HASH_MB)
+    }
+}
+
+impl Searcher {
+    /// A searcher with a `hash_mb` MB transposition table and the hand-crafted evaluation.
+    pub fn new(hash_mb: usize) -> Searcher {
+        Searcher::with_evaluator(hash_mb, Box::new(Hce))
+    }
+
+    /// A searcher with a custom evaluator.
+    pub fn with_evaluator(hash_mb: usize, evaluator: Box<dyn Evaluator>) -> Searcher {
+        Searcher {
+            tt: Tt::new(hash_mb),
+            killers: vec![[Move::NULL; 2]; MAX_PLY + 1],
+            history: [[[0; 64]; 64]; 2],
+            evaluator,
+            skill: MAX_SKILL,
+            nodes: 0,
+            seldepth: 0,
+            aborted: false,
+            deadline: None,
+            node_limit: None,
+            pv_table: vec![[Move::NULL; MAX_PLY]; MAX_PLY + 1],
+            pv_len: [0; MAX_PLY],
+            root_best: None,
+        }
+    }
+
+    /// Replaces the transposition table with one of `mb` MB (contents are lost).
+    pub fn resize_hash(&mut self, mb: usize) {
+        self.tt = Tt::new(mb);
+    }
+
+    /// Forgets everything learned: transposition table, killers and history (`ucinewgame`).
+    pub fn clear(&mut self) {
+        self.tt.clear();
+        self.killers.fill([Move::NULL; 2]);
+        self.history = [[[0; 64]; 64]; 2];
+    }
+
+    /// Sets the `Skill Level` (1 to 8, clamped).
+    pub fn set_skill(&mut self, level: u8) {
+        self.skill = level.clamp(1, MAX_SKILL);
+    }
+
+    /// The current `Skill Level`.
+    pub fn skill(&self) -> u8 {
+        self.skill
+    }
+
+    /// Depth cap of the current skill level (`None` at full strength).
+    pub fn skill_depth_cap(&self) -> Option<u32> {
+        (self.skill < MAX_SKILL).then_some(self.skill as u32)
+    }
+
+    /// Maximum root-score noise in centipawns for the current skill level (0 from level 5 up).
+    pub fn skill_noise(&self) -> i32 {
+        if self.skill <= 4 {
+            (5 - self.skill as i32) * 40
+        } else {
+            0
+        }
+    }
+
+    /// Sets the node counter to zero and marks the start of a new search in the TT.
+    pub fn reset_nodes(&mut self) {
+        self.nodes = 0;
+        self.tt.new_search();
+    }
+
+    /// Sets the node limit used by [`Searcher::iterate`] (`None` for no limit).
+    pub fn set_node_limit(&mut self, limit: Option<u64>) {
+        self.node_limit = limit;
+    }
+
+    /// Nodes searched since the last [`Searcher::reset_nodes`].
+    pub fn nodes(&self) -> u64 {
+        self.nodes
+    }
+
+    /// Best root move of the iteration that was running when the search was aborted, if it got
+    /// far enough to have one.
+    pub fn partial_best(&self) -> Option<Move> {
+        self.root_best.map(|(m, _)| m)
+    }
+
+    /// Runs one iteration at `depth` from `board`. Returns `None` if the iteration was aborted
+    /// by `stop`, by `deadline_ms` (compared with [`now_ms`]) or by the node limit, or if the
+    /// position has no legal moves. TT, killers and history are kept between calls.
+    pub fn iterate(
+        &mut self,
+        board: &Board,
+        depth: u32,
+        deadline_ms: Option<f64>,
+        stop: &AtomicBool,
+    ) -> Option<IterationResult> {
+        self.aborted = false;
+        self.deadline = deadline_ms;
+        self.seldepth = 0;
+        self.root_best = None;
+        let mut b = board.clone();
+        let depth = depth.clamp(1, (MAX_PLY - 1) as u32);
+        let (best_move, score) = self.search_root(&mut b, depth as i32, stop)?;
+        if self.aborted {
+            return None;
+        }
+        let mut pv: Vec<Move> = self.pv_table[0][..self.pv_len[0]].to_vec();
+        if pv.first() != Some(&best_move) {
+            pv = vec![best_move];
+        }
+        Some(IterationResult {
+            depth,
+            seldepth: self.seldepth.max(depth as usize) as u32,
+            score,
+            best_move,
+            pv,
+            nodes: self.nodes,
+        })
+    }
+
+    /// Runs a whole search for one `go` command: iterative deepening until a limit is reached,
+    /// `stop` is set, or the maximum depth is done. `reporter` sees every completed iteration.
+    /// Always returns a legal move when one exists.
+    pub fn search(
+        &mut self,
+        board: &Board,
+        limits: &Limits,
+        stop: &AtomicBool,
+        reporter: &mut dyn FnMut(&SearchInfo),
+    ) -> SearchResult {
+        let start = now_ms();
+        self.reset_nodes();
+        self.node_limit = limits.nodes;
+        let legal = board.legal_moves();
+        let mut result = SearchResult {
+            best_move: None,
+            score: 0,
+            depth: 0,
+            nodes: 0,
+            pv: Vec::new(),
+        };
+        if legal.is_empty() {
+            result.score = if board.in_check() { -MATE } else { 0 };
+            return result;
+        }
+        let budget = limits.time_budget(board.side_to_move());
+        let hard = budget.map(|(_, h)| start + h);
+        let soft = budget.map(|(s, _)| start + s);
+        let mut max_depth = limits.depth.unwrap_or((MAX_PLY - 1) as u32);
+        if let Some(cap) = self.skill_depth_cap() {
+            max_depth = max_depth.min(cap);
+        }
+        let max_depth = max_depth.clamp(1, (MAX_PLY - 1) as u32);
+
+        for depth in 1..=max_depth {
+            if stop.load(Ordering::Relaxed) && result.best_move.is_some() {
+                break;
+            }
+            match self.iterate(board, depth, hard, stop) {
+                Some(it) => {
+                    let elapsed = now_ms() - start;
+                    reporter(&SearchInfo {
+                        iteration: it.clone(),
+                        time_ms: elapsed.max(0.0) as u64,
+                    });
+                    result.best_move = Some(it.best_move);
+                    result.score = it.score;
+                    result.depth = it.depth;
+                    result.pv = it.pv;
+                    if soft.is_some_and(|s| now_ms() >= s) {
+                        break;
+                    }
+                }
+                None => {
+                    if result.best_move.is_none() {
+                        result.best_move = self.partial_best();
+                    }
+                    break;
+                }
+            }
+        }
+        if result.best_move.is_none() {
+            // Stopped before depth 1 finished: any legal move beats none.
+            result.best_move = Some(legal[0]);
+            result.pv = vec![legal[0]];
+        }
+        result.nodes = self.nodes;
+        result
+    }
+
+    /// Static evaluation of `board` from the side to move's view.
+    pub fn evaluate(&self, board: &Board) -> i32 {
+        self.evaluator.evaluate(board)
+    }
+
+    /// True if the search must stop now. Checks the stop flag and the clock every 2048 nodes and
+    /// the node limit always.
+    #[inline]
+    pub(crate) fn should_stop(&mut self, stop: &AtomicBool) -> bool {
+        if !self.aborted {
+            let over_nodes = self.node_limit.is_some_and(|l| self.nodes >= l);
+            let check_clock = self.nodes & 2047 == 0;
+            self.aborted = over_nodes
+                || (check_clock
+                    && (stop.load(Ordering::Relaxed)
+                        || self.deadline.is_some_and(|d| now_ms() >= d)));
+        }
+        self.aborted
+    }
+}
+
+/// Deterministic noise in `[-range, range]` for a root move, seeded from the position, the skill
+/// level and the move (splitmix64), so weak levels make repeatable human-like mistakes.
+pub fn skill_offset(hash: u64, level: u8, mv: Move, range: i32) -> i32 {
+    if range <= 0 {
+        return 0;
+    }
+    let mut z = hash ^ ((level as u64) << 56) ^ ((mv.raw() as u64) << 20) ^ 0x9E37_79B9_7F4A_7C15;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % (2 * range as u64 + 1)) as i32 - range
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uci_scores() {
+        assert_eq!(UciScore::from_internal(35), UciScore::Cp(35));
+        assert_eq!(UciScore::from_internal(MATE - 1), UciScore::Mate(1));
+        assert_eq!(UciScore::from_internal(MATE - 3), UciScore::Mate(2));
+        assert_eq!(UciScore::from_internal(-MATE + 2), UciScore::Mate(-1));
+        assert_eq!(UciScore::from_internal(-MATE), UciScore::Mate(0));
+        assert_eq!(UciScore::Mate(-3).to_string(), "mate -3");
+    }
+
+    #[test]
+    fn time_budget() {
+        let l = Limits {
+            wtime: Some(60_000),
+            winc: Some(1000),
+            ..Limits::default()
+        };
+        let (soft, hard) = l.time_budget(Color::White).unwrap();
+        assert_eq!(soft, 2500.0);
+        assert_eq!(hard, 20_000.0);
+        assert!(l.time_budget(Color::Black).is_none());
+        let low = Limits {
+            btime: Some(80),
+            ..Limits::default()
+        };
+        let (s, h) = low.time_budget(Color::Black).unwrap();
+        assert!(s <= h && h <= 80.0 && h > 0.0);
+        let mt = Limits {
+            movetime: Some(200),
+            ..Limits::default()
+        };
+        assert_eq!(mt.time_budget(Color::White), Some((200.0, 200.0)));
+    }
+
+    #[test]
+    fn skill_offsets_are_bounded_and_deterministic() {
+        let mv = Move::from_raw(0x1234);
+        for h in 0..200u64 {
+            let o = skill_offset(h * 0x1234_5678_9ABC, 1, mv, 160);
+            assert!((-160..=160).contains(&o));
+            assert_eq!(o, skill_offset(h * 0x1234_5678_9ABC, 1, mv, 160));
+        }
+        assert_eq!(skill_offset(5, 8, mv, 0), 0);
+    }
+}

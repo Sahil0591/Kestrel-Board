@@ -52,7 +52,7 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 
 | Part | Technology |
 |---|---|
-| Engine | Rust (native for testing, WASM for the web) |
+| Engine | Rust, no dependencies: bitboards with magic move generation, alpha-beta PVS search, hand-crafted tapered eval, UCI (native for testing, WASM for the web) |
 | Training | Python, PyTorch / bullet, CUDA |
 | Web app | TypeScript (strict), Vite, Vitest, chessground (`@lichess-org/chessground` 10), chessops |
 | Analysis engine (v1) | Stockfish 19 lite, single-threaded WASM in a Web Worker |
@@ -66,7 +66,7 @@ engine/      Kestrel engine (crate kestrel-engine): board, movegen, search, eval
 web/         TypeScript web app: board, eval bar, modes
 training/    Python: data pipeline, NNUE training, WDL model
 docs/        Architecture, ML pipeline, roadmap
-scripts/     check-all.sh, hook setup and repo checks (em-dash, docs, hooks)
+scripts/     check-all.sh, engine-match.sh, hook setup and repo checks (em-dash, docs, hooks)
 .githooks/   commit-msg and pre-commit hooks
 ```
 
@@ -89,6 +89,14 @@ npm run build     # static site in web/dist, ready for Vercel
 ```
 
 Deploying: create a Vercel project with root directory `web`; `web/vercel.json` sets the build command and output directory. No environment variables or headers beyond those are needed.
+
+Run the Kestrel engine natively (any UCI GUI can use the binary):
+
+```bash
+cd engine
+cargo run --release             # UCI on stdin and stdout
+cargo run --release -- bench    # deterministic node count, e.g. "Bench: 14124800"
+```
 
 Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 

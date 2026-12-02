@@ -165,25 +165,26 @@ A forced mate fills the bar completely. In v1 the result prediction is an estima
 
 ```mermaid
 flowchart TB
-    UCI["UCI loop<br/>reads commands"] --> POS["Board<br/>bitboards + Zobrist hash"]
-    UCI --> SEARCH["Search<br/>iterative deepening"]
-    SEARCH --> AB["Alpha-beta<br/>+ null move, LMR"]
-    AB --> ORD["Move ordering<br/>TT move, captures, killers"]
+    UCI["UCI front end<br/>UciEngine + native stdin loop"] --> POS["Board<br/>bitboards + Zobrist hash"]
+    UCI --> SEARCH["Searcher<br/>iterative deepening, time and skill"]
+    SEARCH --> AB["Alpha-beta PVS<br/>check extension, null move, LMR"]
+    AB --> ORD["Move ordering<br/>TT move, MVV-LVA, killers, history"]
     AB --> TT[("Transposition table")]
     AB --> QS["Quiescence search"]
     AB --> GEN["Move generation"]
-    QS --> EVAL["Evaluation"]
-    EVAL --> HCE["v2: hand-crafted<br/>material + PSTs"]
+    QS --> EVAL["Evaluator trait"]
+    EVAL --> HCE["v2: hand-crafted<br/>tapered material + PSTs"]
     EVAL --> NNUE["v3: NNUE<br/>incremental accumulator"]
     GEN --> POS
     SEARCH -->|info / bestmove| UCI
+    BENCH["kestrel bench"] --> SEARCH
 ```
 
-Source layout in `engine/src/` (modules still marked as placeholders are documented with the version that fills them in):
+Source layout in `engine/src/`:
 
 | Module | Diagram box | What it does |
 |---|---|---|
-| `uci.rs` | UCI loop | Answers `uci`, `isready`, `quit` today |
+| `uci.rs` | UCI front end | `UciEngine`: a line-oriented state machine (`handle_line` answers `uci`, `isready`, `ucinewgame`, `setoption`, `position`, `bench`, `quit` and returns `Control::Go` for `go`; `run_search` runs it). `run` is the native stdin loop: searches run on a scoped thread so `stop`, `isready` and `quit` are answered while searching. Options: `Hash` (1 to 256 MB, default 16), `Threads` (fixed at 1), `Skill Level` (1 to 8, default 8) |
 | `board/mod.rs` | Board | `Board`: bitboards per piece type and colour, mailbox, side to move, castling, en passant, move counters, incremental Zobrist hash; make and unmake (internal undo stack), null moves, check detection, insufficient material, repetition count (looks back only `halfmove_clock` plies and never past a null move) |
 | `board/types.rs`, `board/bitboard.rs`, `board/moves.rs` | Board | `Square`, `Color`, `PieceType`, `Piece`, `CastlingRights`; `Bitboard` (u64 newtype, popcount, lsb iteration); `Move` (16 bits: from, to, 4 flag bits; UCI output such as `e7e8q`, castling as `e1g1`) |
 | `board/fen.rs` | Board | FEN parsing with `FenError`, FEN printing |
@@ -191,8 +192,15 @@ Source layout in `engine/src/` (modules still marked as placeholders are documen
 | `board/zobrist.rs` | Zobrist hash | Keys from a fixed-seed splitmix64 generator, computed at compile time |
 | `movegen.rs` | Move generation | Stack `MoveList` (256 slots); `generate_legal` and `generate_noisy` (captures plus queen promotions) using check and pin masks |
 | `perft.rs` | Move generation | `perft` (bulk counting at depth 1) and `perft_divide` |
-| `search/mod.rs`, `search/alphabeta.rs`, `search/ordering.rs`, `search/tt.rs`, `search/qsearch.rs` | Search | Placeholders (v2): alpha-beta, move ordering, transposition table, quiescence |
-| `eval/mod.rs`, `eval/hce.rs`, `eval/nnue.rs` | Evaluation | Placeholders: hand-crafted (v2), NNUE (v3) |
+| `search/mod.rs` | Searcher | `Searcher` (TT, killers, history, evaluator, skill level), `Limits` and time budget, `search` (a whole `go`) built on `iterate` (one iteration at a given depth, returns `None` when aborted, so a host without threads can run iterative deepening in time slices), skill noise, mate score constants |
+| `search/alphabeta.rs` | Alpha-beta | Root search and negamax PVS with check extension, mate distance pruning, null-move pruning, late move reductions, draw detection (repetition via the hash history, fifty-move rule, insufficient material), killer and history updates |
+| `search/qsearch.rs` | Quiescence search | Captures and queen promotions with stand-pat; all evasions when in check |
+| `search/ordering.rs` | Move ordering | TT move, MVV-LVA captures, queen promotions, two killers per ply, history; selection sort on demand |
+| `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option |
+| `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait (side to move's view); `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus |
+| `eval/nnue.rs` | Evaluation | Placeholder for NNUE (v3) |
+| `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |
+| `bench.rs` | kestrel bench | 12 fixed positions searched to depth 10 with cleared tables; prints `Bench: <nodes>` |
 
 Notes:
 - **Zobrist en passant convention (Polyglot style):** the en passant file is hashed only when a pawn of the side to move attacks the en passant square. The board itself keeps the en passant square after every double push, as in FEN, so `to_fen` round-trips. `from_fen` and the incremental updates in `make_move` use the same rule, and `compute_hash_from_scratch` checks it in tests.
@@ -200,3 +208,11 @@ Notes:
 - **Legality:** king moves are tested with the king removed from the occupancy; in double check only the king moves; otherwise moves are masked by the check mask (capture or block) and pinned pieces by the line through their king. En passant is verified by recomputing attacks on the king after both pawns move (covers the horizontal pin case).
 
 Move generation is verified with **perft** against published node counts (`engine/tests/contract/perft.rs`) before anything else is built on top of it. Deeper counts, including start position depth 6, run with `cargo test --release -- --ignored` (start position perft(6) takes about 0.5 s, roughly 240 Mnps, on the development machine).
+
+### Search details
+
+- **Mate scores:** `MATE - plies`, stored in the TT relative to the node. UCI prints `score mate N` in moves (negative when the side to move gets mated); a position without legal moves answers `bestmove (none)` after an `info depth 0 score mate 0` (checkmate) or `score cp 0` (stalemate) line.
+- **Time:** `movetime` is a hard limit; with `wtime/btime` the soft limit is about `time / 30 + inc / 2` (or `/ movestogo`) and the hard limit a third of the clock (never closer than 50 ms to zero). No new iteration starts after the soft limit; the clock and the stop flag are checked every 2048 nodes. `go infinite` (or `go` without limits) prints `bestmove` only after `stop`.
+- **Skill Level** `n`: levels 1 to 7 cap the depth at `n` (level 8 is full strength within the given limits). At levels 1 to 4 every root move is searched with a full window and gets a deterministic offset of up to `(5 - n) x 40` cp, seeded from the position hash, the level and the move (splitmix64); the best noisy score is played and its real score reported. Mate scores get no noise.
+- **Bench:** `kestrel bench [depth]` (or the UCI command `bench`) is deterministic; every engine commit carries its node count as `Bench: <number>`.
+- **Strength check:** `scripts/engine-match.sh` plays a short match with fastchess or cutechess-cli against a previous build (`OLD=...`) or a strength-limited Stockfish (`STOCKFISH=...`). It is optional and not run in CI.
