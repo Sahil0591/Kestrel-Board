@@ -1,0 +1,24 @@
+# Results
+
+Every strength match of v3, kept or rejected, in the order they were played. How the matches are run: [TESTING.md](TESTING.md).
+
+Conditions for every row unless it says otherwise: fastchess, 8+0.08, `Hash=16`, one thread, `UHO_Lichess_4852_v1.epd` in random order with colours swapped per opening, concurrency 15, SPRT `alpha = beta = 0.05` with bounds in normalized Elo. W/D/L are from the new build's point of view. Builds are named by the short hash of the commit they were built from (`builds/kestrel-<hash>`).
+
+## Baseline rating
+
+Kestrel against Stockfish 19 limited with `UCI_LimitStrength`, 400 games per level.
+
+| Date | Kestrel build | Bench | vs UCI_Elo | Games | W / D / L | Score | Elo diff +/- | Estimate |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 1500 | 400 | 387 / 1 / 12 | 96.9% | +597 +/- 106 | |
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 1800 | 400 | 348 / 6 / 46 | 87.8% | +342 +/- 50 | |
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 2100 | 400 | 312 / 13 / 75 | 79.6% | +237 +/- 41 | **about 2340** |
+
+The v2 estimate comes from the 2100 match, the closest one: lopsided scores like 97% say little about the size of the gap. Kestrel is already well above the levels the plan guessed, so the repeat at the end of v3a also plays `UCI_Elo` 2400 and 2700 (for both v2 and the new build), giving matches near 50%. At about 2340, the SPRT bounds stay at `[0, 10]` and `[-10, 0]` (they tighten above about 2500).
+
+## SPRT matches
+
+| Date | Change | New (bench) | Old (bench) | Bounds | Games | W / D / L | Elo +/- | nElo +/- | LLR | Result |
+|---|---|---|---|---|---|---|---|---|---|---|
+
+Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

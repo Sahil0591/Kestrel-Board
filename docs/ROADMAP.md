@@ -82,8 +82,8 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 ### Tasks: v3a, stronger search
 
 - [x] Approach and sources ([docs/research/0-approach.md](research/0-approach.md))
-- [ ] SPRT mode in `scripts/engine-match.sh` (fastchess, 8+0.08, UHO book), `docs/TESTING.md` and `docs/RESULTS.md`
-- [ ] Baseline match of v2 against Stockfish at a few `UCI_Elo` settings, to estimate Kestrel's rating
+- [x] SPRT mode in `scripts/engine-match.sh` (fastchess, 8+0.08, UHO book), `docs/TESTING.md` and `docs/RESULTS.md`
+- [x] Baseline match of v2 against Stockfish at a few `UCI_Elo` settings, to estimate Kestrel's rating (about 2340, `docs/RESULTS.md`)
 - [ ] Search review against the foundations (reading plan step 2), real bugs fixed and SPRT-tested
 - [ ] Search upgrades, one at a time, each kept only if its SPRT passes: aspiration windows, reverse futility pruning, futility pruning, late move pruning, static exchange evaluation, history gravity, capture history, continuation history, time management, singular extensions
 - [ ] Raise Kestrel's `ANALYSIS_DEPTH` in Review as far as about 400 ms per position allows
