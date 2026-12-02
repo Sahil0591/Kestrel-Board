@@ -23,9 +23,9 @@ gantt
     Web app + live mode        :done, v1, 2026-11-30, 2d
     Deploy to Vercel           :done, v1d, after v1, 1d
     section v2
-    Board + movegen + perft    :v2a, after v1d, 3w
-    Search + hand eval + UCI   :v2b, after v2a, 3w
-    WASM + training & review   :v2c, after v2b, 3w
+    Board + movegen + perft    :done, v2a, after v1d, 1d
+    Search + hand eval + UCI   :done, v2b, after v2a, 1d
+    WASM + play & review       :done, v2c, after v2b, 1d
     section v3
     Dataset pipeline           :v3a, after v2c, 1w
     NNUE training + inference  :v3b, after v3a, 4w
