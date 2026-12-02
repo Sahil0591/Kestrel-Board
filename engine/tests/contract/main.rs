@@ -1,4 +1,7 @@
-//! Contract smoke tests. Perft contract tests arrive in v2.
+//! Contract tests: crate smoke tests, UCI handshake, perft and Zobrist hashing.
+
+mod perft;
+mod zobrist;
 
 use kestrel_engine::{uci, ENGINE_NAME};
 

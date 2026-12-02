@@ -48,8 +48,8 @@ gantt
 
 ## v2: Kestrel engine, training mode and review
 
-- [ ] Board representation (bitboards) + Zobrist hashing
-- [ ] Legal move generation, passing perft suites
+- [x] Board representation (bitboards) + Zobrist hashing
+- [x] Legal move generation, passing perft suites
 - [ ] Alpha-beta, iterative deepening, quiescence
 - [ ] Move ordering + transposition table
 - [ ] Hand-crafted eval (material + piece-square tables)
