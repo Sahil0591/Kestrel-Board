@@ -1,5 +1,6 @@
 // The board: chessground, view only in Live and movable in Play and Review.
-// Drawing (arrows, circles) and the check highlight are always off. The last-move
+// The user can never draw arrows or circles, and the check highlight is off.
+// Only a board created with `arrows` (Review) shows one engine arrow. The last-move
 // highlight uses opaque colours, so instead of chessground's translucent
 // `last-move` overlay each highlighted square gets a class saying whether it
 // is a light or a dark square, and the CSS paints the matching colour.
@@ -51,6 +52,8 @@ export interface BoardOptions {
    * already shows the move; the caller sets the next position.
    */
   onMove?: (orig: string, dest: string) => void;
+  /** Allows `setArrow` (Review only; Play must never show one). */
+  arrows?: boolean;
 }
 
 export class Board {
@@ -65,11 +68,13 @@ export class Board {
     const config: Config = {
       orientation: 'white',
       viewOnly: true,
-      coordinates: false,
+      // Files below the board and ranks to its right (placed by the CSS).
+      coordinates: true,
+      ranksPosition: 'right',
       // No piece animation under prefers-reduced-motion: reduce.
       animation: { enabled: !prefersReducedMotion(), duration: 150 },
       highlight: { lastMove: false, check: false },
-      drawable: { enabled: false, visible: false },
+      drawable: { enabled: false, visible: options.arrows === true },
     };
     const onMove = options.onMove;
     if (onMove) {
@@ -97,6 +102,13 @@ export class Board {
       lastMove: undefined,
       highlight: { lastMove: false, custom: lastMoveClasses(lastMove) },
     });
+  }
+
+  /** Shows one arrow for a UCI move, or none. Does nothing on a board without `arrows`. */
+  setArrow(uciMove: string | null | undefined): void {
+    if (!this.cg.state.drawable.visible) return;
+    const [orig, dest] = lastMoveSquares(uciMove ?? undefined);
+    this.cg.setAutoShapes(orig && dest ? [{ orig, dest, brush: 'green' }] : []);
   }
 
   setOrientation(color: Color): void {

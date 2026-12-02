@@ -62,12 +62,12 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH` (Stockfish 14, Kestrel 10), `PLAY_BOT_ENGINE` and `PLAY_EVALUATOR_ENGINE` (Kestrel), `ANALYSIS_ENGINE_DEFAULT` (Stockfish) |
 | `web/src/engine/kestrel.ts`, `kestrel.worker.ts`, `kestrelHost.ts`, `kestrelUrl.ts` | Kestrel in the browser: module worker factory, the worker (queues commands until the module is loaded), the WebAssembly host (writes a UCI line into the module, reads output lines through an import, schedules search steps with `setTimeout`) and the `.wasm` URL |
 | `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
-| `web/src/lib/settings.ts` | "Analysis engine" setting for Live and Review in `localStorage` (`kestrel-board:analysis-engine`) |
+| `web/src/lib/settings.ts` | "Analysis engine" setting for Live and Review (`kestrel-board:analysis-engine`) and Review's Engine moves switch (`kestrel-board:review-engine-moves`) in `localStorage` |
 | `web/src/app/shell.ts` | App shell: title block (navigation, kicker, H1, colour mode), footer, hash routing, shows and hides pages |
 | `web/src/app/router.ts` | `#/live`, `#/play`, `#/review` routes; unknown hashes fall back to Live |
 | `web/src/app/live.ts` | Live mode controller: picks round and game, wires stream, board, engine and UI; idles the engine while hidden; `setEngine` switches the analysis engine |
 | `web/src/app/play.ts` | Play mode controller: bot and evaluator engines, feedback, take back, resign, end of game, saves the last game |
-| `web/src/app/review.ts` | Review mode controller: loads a game (last Play game or pasted PGN), analyses it with progress and a per-engine, per-game cache, turning points, find a better move; `setAnalysisEngine` switches engine and depth |
+| `web/src/app/review.ts` | Review mode controller: loads a game (last Play game or pasted PGN), analyses it with progress and a per-engine, per-game cache, game history with every move classified (mistakes and blunders are the turning points), an Engine moves On/Off switch between analysis (best-move arrows) and practice (find a better move, the default); `setAnalysisEngine` switches engine and depth |
 | `web/src/app/follow.ts` | Follows the live stream with retry and backoff (HTTP 429, dropped or idle connections); permanent 4xx errors are not retried |
 | `web/src/ui/` | DOM views: title block, Live, Play and Review layouts, board (chessground, view only or movable), eval bar, evaluation graph, clocks, moves, segmented controls, promotion picker, colour mode control, theme switching |
 | `web/src/styles/` | Page CSS and the Chessnut piece CSS |

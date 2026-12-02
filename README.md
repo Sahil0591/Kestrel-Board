@@ -19,7 +19,7 @@
 | Mode | What you get |
 |---|---|
 | **Play** (`#/play`) | Play Kestrel at strength 1 to 8. A live eval bar and mistake alerts show *who's winning*, never *what to play*. |
-| **Review** (`#/review`) | Evaluation graph of the whole game, turning points flagged. You find the better move yourself before it's revealed. Load your last Play game or paste a PGN. |
+| **Review** (`#/review`) | Evaluation graph and the full game history with every move classified (mistakes and blunders flagged), who played what, and a green arrow for the engine's move wherever a different move was played (with the Engine moves switch on). With it off (the default) you practise instead: at each mistake or blunder you find the better move yourself before it's revealed. Load your last Play game or paste a PGN. |
 | **Live** (`#/live`, default) | Follow official games (e.g. the World Championship) via the Lichess broadcast API, with a live eval bar, win/draw/loss chances and clocks. |
 
 ## Architecture at a glance

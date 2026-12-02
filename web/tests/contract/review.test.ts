@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Contract: Review turning points are exactly the moves classified Mistake or
-// Blunder, and "Found it" triggers within 5 win% of the engine's best move
+// Contract: Review turning points (the moves flagged in the game history) are
+// exactly the moves classified Mistake or Blunder, and "Found it" triggers within 5 win% of the engine's best move
 // and not outside it. Never weaken these tests.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { classifyMove, isTurningPoint } from '../../src/lib/classify';
 import { ChessGame } from '../../src/lib/game';
 import type { EngineScore } from '../../src/types';
 import type { Responder } from '../fixtures/fakeUci';
-import { hideAll, startReview, text } from '../fixtures/pages';
+import { realDelay, hideAll, startReview, text } from '../fixtures/pages';
 
 const cp = (value: number): EngineScore => ({ kind: 'cp', value });
 
@@ -126,10 +126,18 @@ describe('Review: find a better move', () => {
     return setup;
   }
 
-  it('lists the blunder as the only turning point', async () => {
+  it('lists every move in the game history and flags the blunder as the only turning point', async () => {
     await loaded();
-    const items = [...document.querySelectorAll('.turning-point')].map((b) => b.textContent);
-    expect(items).toEqual(['3... Nf6Blunder']);
+    const sans = [...document.querySelectorAll('.history__move .history__san')].map(
+      (e) => e.textContent,
+    );
+    expect(sans).toEqual(['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#']);
+    const flagged = [...document.querySelectorAll('.history__move--flagged')].map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(flagged).toEqual(['3... Nf6 by Bob, Blunder']);
+    const labels = [...document.querySelectorAll('.history__class')].map((e) => e.textContent);
+    expect(labels.filter((l) => l === 'Mistake' || l === 'Blunder')).toEqual(['Blunder']);
   });
 
   it('says "Found it" within 5 win% of the best and "Not quite" outside it', async () => {
@@ -166,5 +174,31 @@ describe('Review: find a better move', () => {
     document.querySelector<HTMLButtonElement>('.info-section--finder .button')?.click();
     expect(engineMove?.hidden).toBe(false);
     expect(engineMove?.textContent).toBe('Engine move: g6');
+  });
+
+  it('hides the best-move arrow while finding a better move until found or revealed', async () => {
+    const { page } = await loaded();
+    // Chessground draws shapes on the next animation frame.
+    const arrows = async () => {
+      await realDelay(40);
+      return page.view.board.el.querySelectorAll('svg line').length;
+    };
+    page.selectTurningPoint(6);
+    expect(page.arrowMove()).toBeNull();
+    expect(await arrows()).toBe(0);
+    // A miss keeps it hidden so the user can try again.
+    page.boardMove('a7', 'a6');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(text('.finder .feedback__label')).toBe('Not quite, try again');
+    expect(await arrows()).toBe(0);
+    document.querySelector<HTMLButtonElement>('.info-section--finder .button')?.click();
+    expect(page.arrowMove()).toBe('g7g6');
+    expect(await arrows()).toBe(1);
+    // Practice mode keeps the blunder itself free of arrows; with Engine
+    // moves on it shows what should have been played.
+    page.selectPly(6);
+    expect(page.arrowMove()).toBeNull();
+    page.setEngineMoves(true);
+    expect(page.arrowMove()).toBe('g7g6');
   });
 });

@@ -25,6 +25,28 @@ describe('Board (chessground)', () => {
   });
 });
 
+describe('Board coordinates', () => {
+  const coords = (board: Board, kind: 'ranks' | 'files') =>
+    [...board.el.querySelectorAll(`coords.${kind} coord`)].map((c) => c.textContent).join('');
+
+  it('shows files and ranks, with ranks on the right', () => {
+    const board = new Board();
+    document.body.replaceChildren(board.el);
+    expect(coords(board, 'files')).toBe('abcdefgh');
+    expect(coords(board, 'ranks')).toBe('12345678');
+    expect(board.el.querySelector('coords.ranks')?.classList.contains('left')).toBe(false);
+    expect(board.el.querySelector('coords.ranks')?.classList.contains('black')).toBe(false);
+  });
+
+  it('flips them with the board when turned to Black', () => {
+    const board = new Board();
+    document.body.replaceChildren(board.el);
+    board.setOrientation('black');
+    expect(board.el.querySelector('coords.ranks')?.classList.contains('black')).toBe(true);
+    expect(board.el.querySelector('coords.files')?.classList.contains('black')).toBe(true);
+  });
+});
+
 describe('Board animation and reduced motion', () => {
   const original = window.matchMedia;
   afterEach(() => {
