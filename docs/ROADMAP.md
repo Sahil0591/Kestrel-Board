@@ -27,7 +27,8 @@ gantt
     Search + hand eval + UCI   :done, v2b, after v2a, 1d
     WASM + play & review       :done, v2c, after v2b, 1d
     section v3
-    Dataset pipeline           :v3a, after v2c, 1w
+    Reading + search upgrades  :v3r, after v2c, 2w
+    Dataset pipeline           :v3a, after v3r, 1w
     NNUE training + inference  :v3b, after v3a, 4w
     section v4
     WDL predictor              :v4, after v3b, 3w
@@ -63,6 +64,23 @@ gantt
 
 ## v3: Self-trained NNUE
 
+Goal: make Kestrel much stronger in two steps, a stronger search first and then a trained NNUE evaluation in place of the hand-crafted one. Stockfish has no single paper to replicate: it is built from published techniques and tested change by change. So the plan is to read the source of each idea, build it in Kestrel ourselves, and keep it only when a match proves it gains Elo.
+
+### Reading plan
+
+Read each step before building it. Stockfish (GPLv3, like Kestrel) is a reference for checking our understanding, not code to copy: every idea is re-implemented here from the papers and the wiki.
+
+1. **Testing first.** Chess Programming Wiki (https://www.chessprogramming.org): "Match Statistics" and "Sequential Probability Ratio Test". Build: an SPRT workflow around `scripts/engine-match.sh`, so every later change is measured.
+2. **Search foundations, to check what Kestrel already has.** Knuth and Moore (1975), "An Analysis of Alpha-Beta Pruning"; Reinefeld (1983) on NegaScout / principal variation search; Zobrist (1970) on hashing; Donninger (1993), "Null Move and Deep Search". Build: nothing new; review `engine/src/search/` against them and fix what differs.
+3. **Search upgrades Kestrel is missing.** Wiki pages "Aspiration Windows", "Static Exchange Evaluation", "Futility Pruning" and "Reverse Futility Pruning", "Late Move Pruning", "Singular Extensions"; Heinz (1998), "Extended Futility Pruning". Build: one technique at a time, each SPRT-tested against the previous build, Elo recorded in the commit body.
+4. **NNUE.** Yu Nasu (2018), "Efficiently Updatable Neural-Network-based Evaluation Functions for Computer Shogi" (the original NNUE paper), then the Stockfish trainer's documentation (https://github.com/official-stockfish/nnue-pytorch, `docs/nnue.md`): network layout, the incremental accumulator, quantisation, training data. Build: the tasks below, from the dataset to the SPRT test.
+5. **Speed in the browser.** WebAssembly SIMD (`simd128`) for the NNUE inner loops; Wiki "Lazy SMP" for threads, which in the browser needs `SharedArrayBuffer` and COOP/COEP headers on Vercel. Build: SIMD with the accumulator; threads only if the headers do not break the Lichess and engine loading.
+6. **Later, for the optional v5.** Silver et al. (2017/2018), AlphaZero.
+
+### Tasks
+
+- [ ] Reading plan steps 1 to 3: SPRT workflow, search review, search upgrades (aspiration windows, SEE, futility and reverse futility pruning, late move pruning, singular extensions), each SPRT-tested
+- [ ] Raise Kestrel's `ANALYSIS_DEPTH` in Review once it is fast enough
 - [ ] Dataset pipeline (extract, filter, label)
 - [ ] Train first network on CUDA
 - [ ] Quantise + export weights
