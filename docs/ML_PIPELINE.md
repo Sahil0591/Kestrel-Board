@@ -9,13 +9,14 @@ Two models, both trained offline on my GPU and shipped to the browser as static 
 
 ```mermaid
 flowchart LR
-    GM["GM games<br/>Caissabase, TWIC"] --> EX
-    LI["Lichess database<br/>strong players"] --> EX
-    EX["Extract positions"] --> FI["Filter<br/>skip opening book,<br/>skip mid-capture"]
-    FI --> LAB["Label with Stockfish<br/>depth 8-12"]
-    LAB --> MIX["Blend eval<br/>with game result"]
-    MIX --> DS[("Training set<br/>tens of millions<br/>of positions")]
+    LE["Lichess evaluation database<br/>positions scored by Stockfish"] --> EX
+    LG["Fallback: Lichess games 2200+<br/>labelled with Stockfish depth 10"] --> EX
+    EX["Extract positions"] --> FI["Filter<br/>skip checks, captures,<br/>first 8 plies, duplicates"]
+    FI --> MIX["Blend eval<br/>with game result"]
+    MIX --> DS[("Training set<br/>50 to 200 million<br/>positions")]
 ```
+
+Decided in [research/0-approach.md](research/0-approach.md): network 1 learns from the Lichess evaluation database, already scored by Stockfish, so no labelling run is needed; network 2 learns from Kestrel's own self-play (section 3).
 
 Why engine labels instead of game results alone: one mistake late in a won game would otherwise teach the network that the position before it was good.
 
@@ -23,14 +24,15 @@ Why engine labels instead of game results alone: one mistake late in a won game 
 
 ```mermaid
 flowchart LR
-    IN["Input<br/>768 features<br/>piece × colour × square"] --> ACC["Accumulator<br/>256 neurons"]
-    ACC --> ACT["Clipped ReLU"]
+    IN["Input<br/>768 features per side<br/>piece × colour × square"] --> ACC["Accumulator<br/>128 neurons per side"]
+    ACC --> ACT["SCReLU"]
     ACT --> OUT["Output<br/>1 score"]
 ```
 
+- **First network:** `(768 -> 128)x2 -> 1` with SCReLU, the same as the `simple` example of the bullet trainer (Rust, CUDA), quantised with `QA = 255`, `QB = 64` and scale 400.
 - **Efficiently updatable:** a move changes only 2-4 inputs, so the engine adds/subtracts those weights instead of recomputing the first layer.
 - Trained in floating point on CUDA, quantised to integers for the engine.
-- Later: king-bucketed inputs (HalfKP-style), larger hidden layer.
+- Later: king input buckets, output buckets by piece count, a wider hidden layer (256, then 512).
 
 ## 3. Self-play loop
 

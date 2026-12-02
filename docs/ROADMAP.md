@@ -26,10 +26,12 @@ gantt
     Board + movegen + perft    :done, v2a, after v1d, 1d
     Search + hand eval + UCI   :done, v2b, after v2a, 1d
     WASM + play & review       :done, v2c, after v2b, 1d
-    section v3
-    Reading + search upgrades  :v3r, after v2c, 2w
-    Dataset pipeline           :v3a, after v3r, 1w
-    NNUE training + inference  :v3b, after v3a, 4w
+    section v3a
+    SPRT workflow + baseline   :v3t, after v2c, 3d
+    Search review + upgrades   :v3s, after v3t, 2w
+    section v3b
+    Dataset pipeline           :v3d, after v3s, 1w
+    NNUE training + inference  :v3n, after v3d, 4w
     section v4
     WDL predictor              :v4, after v3b, 3w
     section Polish
@@ -64,7 +66,7 @@ gantt
 
 ## v3: Self-trained NNUE
 
-Goal: make Kestrel much stronger in two steps, a stronger search first and then a trained NNUE evaluation in place of the hand-crafted one. Stockfish has no single paper to replicate: it is built from published techniques and tested change by change. So the plan is to read the source of each idea, build it in Kestrel ourselves, and keep it only when a match proves it gains Elo.
+Goal: make Kestrel much stronger in two steps, a stronger search first (**v3a**, branch `v3-search`) and then a trained NNUE evaluation in place of the hand-crafted one (**v3b**, branch `v3-nnue`), each its own pull request. The decisions behind the plan, with sources, are in [docs/research/0-approach.md](research/0-approach.md); notes for each reading plan step go next to it in `docs/research/`. Stockfish has no single paper to replicate: it is built from published techniques and tested change by change. So the plan is to read the source of each idea, build it in Kestrel ourselves, and keep it only when a match proves it gains Elo.
 
 ### Reading plan
 
@@ -72,22 +74,33 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 
 1. **Testing first.** Chess Programming Wiki (https://www.chessprogramming.org): "Match Statistics" and "Sequential Probability Ratio Test". Build: an SPRT workflow around `scripts/engine-match.sh`, so every later change is measured.
 2. **Search foundations, to check what Kestrel already has.** Knuth and Moore (1975), "An Analysis of Alpha-Beta Pruning"; Reinefeld (1983) on NegaScout / principal variation search; Zobrist (1970) on hashing; Donninger (1993), "Null Move and Deep Search". Build: nothing new; review `engine/src/search/` against them and fix what differs.
-3. **Search upgrades Kestrel is missing.** Wiki pages "Aspiration Windows", "Static Exchange Evaluation", "Futility Pruning" and "Reverse Futility Pruning", "Late Move Pruning", "Singular Extensions"; Heinz (1998), "Extended Futility Pruning". Build: one technique at a time, each SPRT-tested against the previous build, Elo recorded in the commit body.
+3. **Search upgrades Kestrel is missing.** Wiki pages "Aspiration Windows", "Static Exchange Evaluation", "Futility Pruning" and "Reverse Futility Pruning", "Late Move Pruning", "History Heuristic" (gravity, capture and continuation history), "Time Management", "Singular Extensions"; Heinz (1998), "Extended Futility Pruning". Build: one technique at a time, in the order of the tasks below, each SPRT-tested against the current best build, Elo recorded in the commit body.
 4. **NNUE.** Yu Nasu (2018), "Efficiently Updatable Neural-Network-based Evaluation Functions for Computer Shogi" (the original NNUE paper), then the Stockfish trainer's documentation (https://github.com/official-stockfish/nnue-pytorch, `docs/nnue.md`): network layout, the incremental accumulator, quantisation, training data. Build: the tasks below, from the dataset to the SPRT test.
 5. **Speed in the browser.** WebAssembly SIMD (`simd128`) for the NNUE inner loops; Wiki "Lazy SMP" for threads, which in the browser needs `SharedArrayBuffer` and COOP/COEP headers on Vercel. Build: SIMD with the accumulator; threads only if the headers do not break the Lichess and engine loading.
 6. **Later, for the optional v5.** Silver et al. (2017/2018), AlphaZero.
 
-### Tasks
+### Tasks: v3a, stronger search
 
-- [ ] Reading plan steps 1 to 3: SPRT workflow, search review, search upgrades (aspiration windows, SEE, futility and reverse futility pruning, late move pruning, singular extensions), each SPRT-tested
-- [ ] Raise Kestrel's `ANALYSIS_DEPTH` in Review once it is fast enough
-- [ ] Dataset pipeline (extract, filter, label)
-- [ ] Train first network on CUDA
-- [ ] Quantise + export weights
-- [ ] Incremental accumulator in the engine, SIMD
-- [ ] Baseline match of v2 in fastchess or Cute Chess with `scripts/engine-match.sh` (needs a match runner installed)
-- [ ] SPRT test vs v2, record Elo gain
-- [ ] First self-play retraining round
+- [x] Approach and sources ([docs/research/0-approach.md](research/0-approach.md))
+- [ ] SPRT mode in `scripts/engine-match.sh` (fastchess, 8+0.08, UHO book), `docs/TESTING.md` and `docs/RESULTS.md`
+- [ ] Baseline match of v2 against Stockfish at a few `UCI_Elo` settings, to estimate Kestrel's rating
+- [ ] Search review against the foundations (reading plan step 2), real bugs fixed and SPRT-tested
+- [ ] Search upgrades, one at a time, each kept only if its SPRT passes: aspiration windows, reverse futility pruning, futility pruning, late move pruning, static exchange evaluation, history gravity, capture history, continuation history, time management, singular extensions
+- [ ] Raise Kestrel's `ANALYSIS_DEPTH` in Review as far as about 400 ms per position allows
+- [ ] Baseline match repeated at the end of v3a
+
+### Tasks: v3b, self-trained NNUE
+
+- [ ] Reading notes for steps 4 and 5; the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
+- [ ] Dataset pipeline (extract, filter, label) from the Lichess evaluation database
+- [ ] Train first network on CUDA with bullet
+- [ ] Quantise + export weights, with a PyTorch checker
+- [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`)
+- [ ] SPRT test vs the best v3a build, record Elo gain
+- [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round
+- [ ] NNUE Kestrel in the browser
+- [ ] Network upgrades: king buckets, output buckets, wider hidden layer
+- [ ] Baseline match repeated at the end of v3b
 
 ## v4: WDL predictor
 
