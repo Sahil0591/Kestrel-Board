@@ -203,7 +203,7 @@ Source layout in `engine/src/`:
 | `search/alphabeta.rs` | Alpha-beta | Root search and negamax PVS with check extension, mate distance pruning, null-move pruning, late move reductions, draw detection (repetition via the hash history, fifty-move rule, insufficient material), killer and history updates |
 | `search/qsearch.rs` | Quiescence search | Captures and queen promotions with stand-pat; all evasions when in check |
 | `search/ordering.rs` | Move ordering | TT move, MVV-LVA captures, queen promotions, two killers per ply, history; selection sort on demand |
-| `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option |
+| `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option; fail-low (upper bound) stores carry no move, so the move from an earlier visit of the position is kept |
 | `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait (side to move's view); `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus |
 | `eval/nnue.rs` | Evaluation | Placeholder for NNUE (v3) |
 | `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |

@@ -217,4 +217,16 @@ mod tests {
         assert_eq!(tt.probe(7, 3).unwrap().score, MATE - 5);
         assert_eq!(tt.probe(7, 1).unwrap().score, MATE - 3);
     }
+
+    #[test]
+    fn null_move_store_keeps_the_stored_move() {
+        let mut tt = Tt::new(1);
+        tt.store(42, mv(), 30, 6, Bound::Lower, 0);
+        tt.store(42, Move::NULL, -10, 7, Bound::Upper, 0);
+        let e = tt.probe(42, 0).unwrap();
+        assert_eq!(
+            (e.mv, e.score, e.depth, e.bound),
+            (mv(), -10, 7, Bound::Upper)
+        );
+    }
 }
