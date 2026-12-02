@@ -67,7 +67,8 @@ describe('Play: feedback and the bot', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(page.sanMoves).toEqual(['d4']);
     expect(page.view.board.el.classList.contains('orientation-black')).toBe(true);
-    expect(workers.bot.commands('go movetime')).toHaveLength(1);
+    // Kestrel at the default level 4: depth 4 within a second.
+    expect(workers.bot.commands('go depth 4 movetime 1000')).toHaveLength(1);
     expect(workers.bot.sent).toContain('ucinewgame');
   });
 
@@ -80,7 +81,7 @@ describe('Play: feedback and the bot', () => {
     page.setLevel(8);
     await flush();
     expect(title.kicker).toBe('Play · Level 8');
-    expect(workers.bot.sent).toContain('setoption name Skill Level value 20');
+    expect(workers.bot.sent).toContain('setoption name Skill Level value 8');
     const pressed = document.querySelector('.segmented--levels [aria-pressed="true"]');
     expect(pressed?.textContent).toBe('8');
   });

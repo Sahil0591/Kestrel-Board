@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAnalysisCache } from '../../../src/app/review';
+import { ReviewPage, clearAnalysisCache } from '../../../src/app/review';
+import { EngineAdapter, type EngineKind } from '../../../src/engine';
+import { ThemeController } from '../../../src/ui/theme';
 import { LAST_GAME_STORAGE_KEY, type SavedGame } from '../../../src/lib/savedGame';
 import { moveLabel } from '../../../src/ui/reviewView';
-import type { Responder } from '../../fixtures/fakeUci';
-import { hideAll, memoryStorage, startReview, text } from '../../fixtures/pages';
+import { ScriptedWorker, type Responder } from '../../fixtures/fakeUci';
+import { hideAll, memoryStorage, startReview, text, titleRecorder } from '../../fixtures/pages';
 
 const PGN = `[White "Ann"]
 [Black "Bob"]
@@ -69,6 +71,39 @@ describe('Review page', () => {
     ).toEqual(['2. g4']);
     expect(document.querySelectorAll('.graph__dot')).toHaveLength(1);
     expect(document.querySelector('.graph__svg')?.getAttribute('role')).toBe('img');
+  });
+
+  it('switches the analysis engine, re-analyses at its depth and keeps both results', async () => {
+    const stockfish = new ScriptedWorker(responder);
+    const kestrel = new ScriptedWorker(responder);
+    const kinds: EngineKind[] = [];
+    const page = new ReviewPage({
+      title: titleRecorder(),
+      theme: new ThemeController(document.documentElement, null, () => 0),
+      storage: null,
+      analysisEngine: 'stockfish',
+      createEngine: (kind) => {
+        kinds.push(kind);
+        return new EngineAdapter(() => (kind === 'kestrel' ? kestrel : stockfish));
+      },
+    });
+    document.body.replaceChildren(page.body);
+    page.show();
+    page.loadPgn(PGN);
+    await flush();
+    expect(text('.graph-status')).toBe('Analysis complete at depth 14.');
+    page.setAnalysisEngine('kestrel');
+    expect(page.analysisEngine).toBe('kestrel');
+    expect(stockfish.terminated).toBe(true);
+    await flush();
+    expect(kestrel.commands('go')).toEqual(Array(5).fill('go depth 10'));
+    expect(text('.graph-status')).toBe('Analysis complete at depth 10.');
+    // Back to Stockfish: served from the cache, no new searches.
+    page.setAnalysisEngine('stockfish');
+    await flush();
+    expect(kinds).toEqual(['stockfish', 'kestrel', 'stockfish']);
+    expect(page.analysisComplete).toBe(true);
+    page.hide();
   });
 
   it('serves a game it analysed before from the cache', async () => {

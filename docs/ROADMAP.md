@@ -54,8 +54,7 @@ gantt
 - [x] Move ordering + transposition table
 - [x] Hand-crafted eval (material + piece-square tables)
 - [x] UCI protocol, contract tested over the real binary; skill levels 1 to 8; `kestrel bench`
-- [ ] Match in fastchess or Cute Chess with `scripts/engine-match.sh` (needs a match runner installed)
-- [ ] Compile to WASM, swap out Stockfish
+- [x] Compile to WASM, swap out Stockfish (Play runs on Kestrel; Live and Review can switch between Stockfish and Kestrel)
 - [x] Play mode (training): adjustable strength, mistake alerts, no best moves
 - [x] Post-game review: eval graph, turning points, reveal on request
 
@@ -65,6 +64,7 @@ gantt
 - [ ] Train first network on CUDA
 - [ ] Quantise + export weights
 - [ ] Incremental accumulator in the engine, SIMD
+- [ ] Baseline match of v2 in fastchess or Cute Chess with `scripts/engine-match.sh` (needs a match runner installed)
 - [ ] SPRT test vs v2, record Elo gain
 - [ ] First self-play retraining round
 

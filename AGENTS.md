@@ -14,8 +14,8 @@ These rules apply to every change in this repository, whether made by a person o
 |---|---|
 | Enable git hooks (once per clone) | `bash scripts/setup-hooks.sh` |
 | Run every check and test suite | `bash scripts/check-all.sh` |
-| Web dev server | `cd web && npm run dev` (copies Stockfish into `web/public/engine/` first) |
-| Web checks | `cd web && npm run lint && npm run typecheck && npm test && npm run build` |
+| Web dev server | `cd web && npm run dev` (copies Stockfish and builds Kestrel to WebAssembly into `web/public/engine/` first; needs Rust with the `wasm32-unknown-unknown` target) |
+| Web checks | `cd web && npm run lint && npm run typecheck && npm test && npm run build` (`npm test` builds `kestrel.wasm` first and checks it against the native bench) |
 | Engine checks | `cd engine && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | Engine bench (node count for engine commit bodies) | `cd engine && cargo run --release -- bench` (prints `Bench: <number>`) |
 | Engine strength match (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |

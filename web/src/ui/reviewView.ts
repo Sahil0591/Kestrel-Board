@@ -53,6 +53,8 @@ export function moveLabel(ply: number, san: string, initialFen: string): string 
 
 export class ReviewView {
   readonly body: HTMLElement;
+  /** Information column (sections stacked 32px apart). */
+  readonly info: HTMLElement;
   readonly board: Board;
   readonly evalBar: EvalBar;
   private readonly handlers: ReviewHandlers;
@@ -81,6 +83,7 @@ export class ReviewView {
     boardCol.append(this.evalBar.el, boardWrap);
 
     const info = el('div', 'info-column');
+    this.info = info;
 
     // 1. Evaluation graph
     const evaluation = section('Evaluation', 'graph');

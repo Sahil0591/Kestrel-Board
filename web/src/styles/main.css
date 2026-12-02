@@ -488,10 +488,15 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.wdl-note {
+.wdl-note,
+.section-note {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--muted);
+}
+
+.section-note {
+  margin-top: 10px;
 }
 
 /* Moves */

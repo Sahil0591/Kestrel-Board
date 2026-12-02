@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ANALYSIS_DEPTH,
   ANALYSIS_ENGINE_DEFAULT,
   EngineAdapter,
   PLAY_BOT_ENGINE,
+  PLAY_EVALUATOR_ENGINE,
   PositionEvaluator,
   botSettings,
   createEngineWorker,
@@ -11,10 +12,11 @@ import {
 import { ScriptedWorker } from '../../fixtures/fakeUci';
 
 describe('engine profiles', () => {
-  it('uses Stockfish for the bot and for analysis for now', () => {
-    expect(PLAY_BOT_ENGINE).toBe('stockfish');
+  it('plays on Kestrel and analyses on Stockfish by default', () => {
+    expect(PLAY_BOT_ENGINE).toBe('kestrel');
+    expect(PLAY_EVALUATOR_ENGINE).toBe('kestrel');
     expect(ANALYSIS_ENGINE_DEFAULT).toBe('stockfish');
-    expect(ANALYSIS_DEPTH).toEqual({ stockfish: 14, kestrel: 8 });
+    expect(ANALYSIS_DEPTH).toEqual({ stockfish: 14, kestrel: 10 });
   });
 
   it('maps Stockfish levels to Skill Level and a rising movetime', () => {
@@ -36,6 +38,11 @@ describe('engine profiles', () => {
       options: { 'Skill Level': 5 },
       limits: { depth: 5, movetime: 1000 },
     });
+    // Level 8 is full strength: only the time limits it.
+    expect(botSettings('kestrel', 8)).toEqual({
+      options: { 'Skill Level': 8 },
+      limits: { movetime: 1000 },
+    });
   });
 
   it('clamps levels into 1 to 8', () => {
@@ -43,8 +50,23 @@ describe('engine profiles', () => {
     expect(botSettings('stockfish', 12)).toEqual(botSettings('stockfish', 8));
   });
 
-  it('has no Kestrel worker yet', () => {
-    expect(() => createEngineWorker('kestrel')).toThrow(/not available yet/);
+  it('starts a module worker for Kestrel and the Stockfish worker for Stockfish', () => {
+    const made: Array<{ url: string; type: string | undefined }> = [];
+    class FakeWorker {
+      constructor(url: string | URL, options?: { type?: string }) {
+        made.push({ url: String(url), type: options?.type });
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    try {
+      createEngineWorker('kestrel');
+      createEngineWorker('stockfish');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(made[0]?.url).toMatch(/kestrel\.worker/);
+    expect(made[0]?.type).toBe('module');
+    expect(made[1]?.url).toMatch(/engine\/stockfish-19-lite-single\.js$/);
   });
 });
 

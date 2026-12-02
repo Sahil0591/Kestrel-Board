@@ -67,6 +67,8 @@ export class LiveView {
   /** Notice and content row. */
   readonly body: HTMLElement;
   private readonly titleSink: TitleSink | undefined;
+  /** Information column (sections stacked 32px apart). */
+  readonly info: HTMLElement;
   readonly board: Board;
   readonly evalBar: EvalBar;
   private readonly kicker: HTMLElement | null = null;
@@ -139,6 +141,7 @@ export class LiveView {
     boardCol.append(this.evalBar.el, boardWrap);
 
     const info = el('div', 'info-column');
+    this.info = info;
 
     const evalSection = section('Evaluation', 'eval');
     this.score = el('p', 'score', '0.00');
