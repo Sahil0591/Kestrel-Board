@@ -206,15 +206,12 @@ impl Searcher {
             let score = if index == 0 {
                 -self.negamax(b, new_depth, ply + 1, -beta, -alpha, stop, true)
             } else {
-                let reduction = if depth >= 3 && index >= 3 && quiet && !in_check && !gives_check {
-                    if index >= 8 {
-                        2
-                    } else {
-                        1
-                    }
-                } else {
-                    0
-                };
+                let reduction = lmr_reduction(
+                    depth,
+                    index,
+                    quiet && !in_check && !gives_check,
+                    killers.contains(&mv),
+                );
                 let mut s = -self.negamax(
                     b,
                     new_depth - reduction,
@@ -299,10 +296,38 @@ impl Searcher {
     }
 }
 
+/// Late move reduction for the move at `index` in the ordered list. Only quiet moves played
+/// out of and without giving check (`reducible`) are reduced, and never a killer move: killers
+/// are the quiet moves most likely to cause a cutoff.
+fn lmr_reduction(depth: i32, index: usize, reducible: bool, killer: bool) -> i32 {
+    if depth >= 3 && index >= 3 && reducible && !killer {
+        if index >= 8 {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::board::Square;
+
+    #[test]
+    fn lmr_never_reduces_killer_moves() {
+        // A late quiet move is reduced, a killer at the same index is not.
+        assert_eq!(lmr_reduction(6, 4, true, false), 1);
+        assert_eq!(lmr_reduction(6, 4, true, true), 0);
+        assert_eq!(lmr_reduction(6, 10, true, false), 2);
+        assert_eq!(lmr_reduction(6, 10, true, true), 0);
+        // The other conditions are unchanged.
+        assert_eq!(lmr_reduction(2, 10, true, false), 0);
+        assert_eq!(lmr_reduction(6, 2, true, false), 0);
+        assert_eq!(lmr_reduction(6, 10, false, false), 0);
+    }
 
     #[test]
     fn fail_low_store_keeps_the_tt_move() {

@@ -32,6 +32,8 @@ SPRT=1 OLD=builds/kestrel-<old>.exe [NEW=builds/kestrel-<new>.exe] bash scripts/
 - **Cap:** `ROUNDS` (default 15,000 game pairs, so 30,000 games) is only a safety limit; the LLR normally ends the match well before.
 - **Speed:** about 28 games a minute on the development laptop, so a typical SPRT of 2,000 to 6,000 games takes 1 to 3.5 hours.
 
+**Long matches and resuming:** an SPRT can run for several hours. Start it detached (for example with `nohup ... &`) so that whatever launched it can stop without stopping the match. If a match is interrupted anyway, stop any leftover `fastchess` and engine processes and continue it with `RESUME=builds/matches/<folder> bash scripts/engine-match.sh`: fastchess reloads `config.json` with the games and statistics so far, and the report is appended to the same `output.txt`.
+
 Rules:
 - **One match at a time,** and nothing else heavy while it runs (no training or second match; short builds are acceptable).
 - **Let the LLR decide.** Never stop a match because the Elo looks good or bad; cancel only for a bug (crash, illegal move, wrong build) and then start again from zero.

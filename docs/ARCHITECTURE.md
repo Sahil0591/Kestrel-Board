@@ -200,7 +200,7 @@ Source layout in `engine/src/`:
 | `movegen.rs` | Move generation | Stack `MoveList` (256 slots); `generate_legal` and `generate_noisy` (captures plus queen promotions) using check and pin masks |
 | `perft.rs` | Move generation | `perft` (bulk counting at depth 1) and `perft_divide` |
 | `search/mod.rs` | Searcher | `Searcher` (TT, killers, history, evaluator, skill level), `Limits` and time budget, `search` (a whole `go`) built on `iterate` (one iteration at a given depth, returns `None` when aborted, so a host without threads can run iterative deepening in time slices), skill noise, mate score constants |
-| `search/alphabeta.rs` | Alpha-beta | Root search and negamax PVS with check extension, mate distance pruning, null-move pruning, late move reductions, draw detection (repetition via the hash history, fifty-move rule, insufficient material), killer and history updates |
+| `search/alphabeta.rs` | Alpha-beta | Root search and negamax PVS with check extension, mate distance pruning, null-move pruning, late move reductions (never for killer moves), draw detection (repetition via the hash history, fifty-move rule, insufficient material), killer and history updates |
 | `search/qsearch.rs` | Quiescence search | Captures and queen promotions with stand-pat; all evasions when in check |
 | `search/ordering.rs` | Move ordering | TT move, MVV-LVA captures, queen promotions, two killers per ply, history; selection sort on demand |
 | `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option; fail-low (upper bound) stores carry no move, so the move from an earlier visit of the position is kept |

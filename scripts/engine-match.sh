@@ -23,6 +23,8 @@
 # Runs fastchess --compliance on both engines first, then the SPRT at Hash=16 with the
 # book in random order and paired colours. The PGN, log and the full output go to
 # builds/matches/<new>-vs-<old>-<time>/; the final report is printed for docs/RESULTS.md.
+# RESUME=builds/matches/<folder> continues an interrupted SPRT from its saved
+# config.json (fastchess keeps the games and statistics played so far).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -47,6 +49,17 @@ for c in "${FASTCHESS:-}" fastchess fast-chess; do
     break
   fi
 done
+
+if [ -n "${RESUME:-}" ]; then
+  if [ -z "$fastchess_cmd" ] || [ ! -f "$RESUME/config.json" ]; then
+    echo "engine-match: RESUME needs fastchess and $RESUME/config.json." >&2
+    exit 1
+  fi
+  echo "engine-match: resuming $RESUME" | tee -a "$RESUME/output.txt"
+  "$fastchess_cmd" -config "file=$(native_path "$RESUME")/config.json" \
+    "outname=$(native_path "$RESUME")/config.json" 2>&1 | tee -a "$RESUME/output.txt"
+  exit "${PIPESTATUS[0]}"
+fi
 
 if [ "${SPRT:-}" = 1 ]; then
   if [ -z "$fastchess_cmd" ]; then
