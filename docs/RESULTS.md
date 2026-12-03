@@ -23,5 +23,8 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-02 | Keep the TT move at fail-low nodes (review fix 1) | `5f893a1` (11520015) | v2 `02e172e` (14124800) | [0, 10] | 950 | 389 / 268 / 293 | +35.2 +/- 18.2 | +43.0 +/- 22.1 | 2.97 | passed |
 | 2026-12-03 | Never reduce killer moves in LMR (review fix 2) | `dd73154` (13101741) | `5f893a1` (11520015) | [0, 10] | 12440 | 4348 / 3965 / 4127 | +6.2 +/- 4.8 | +7.9 +/- 6.1 | 2.97 | passed |
 | 2026-12-03 | Keep the previous best root move first (review fix 3) | `ce8f8b8` (13101741) | `dd73154` (13101741) | [0, 10] | 7352 | 2569 / 2364 / 2419 | +7.1 +/- 5.7 | +9.9 +/- 7.9 | 2.96 | passed |
+| 2026-12-03 | Twofold repetition inside the tree, threefold across the root (review fix 4) | `49deb37` (13101741) | `ce8f8b8` (13101741) | [0, 10] | 1844 | 622 / 545 / 677 | -10.4 +/- 11.5 | -14.4 +/- 15.9 | -2.95 | rejected |
+
+Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
