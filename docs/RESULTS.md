@@ -22,5 +22,6 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-02 | Keep the TT move at fail-low nodes (review fix 1) | `5f893a1` (11520015) | v2 `02e172e` (14124800) | [0, 10] | 950 | 389 / 268 / 293 | +35.2 +/- 18.2 | +43.0 +/- 22.1 | 2.97 | passed |
 | 2026-12-03 | Never reduce killer moves in LMR (review fix 2) | `dd73154` (13101741) | `5f893a1` (11520015) | [0, 10] | 12440 | 4348 / 3965 / 4127 | +6.2 +/- 4.8 | +7.9 +/- 6.1 | 2.97 | passed |
+| 2026-12-03 | Keep the previous best root move first (review fix 3) | `ce8f8b8` (13101741) | `dd73154` (13101741) | [0, 10] | 7352 | 2569 / 2364 / 2419 | +7.1 +/- 5.7 | +9.9 +/- 7.9 | 2.96 | passed |
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

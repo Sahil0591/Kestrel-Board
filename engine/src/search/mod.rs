@@ -203,6 +203,14 @@ pub struct Searcher {
     pub(crate) pv_len: [usize; MAX_PLY],
     /// Best root move found so far in the running iteration (fallback when aborted).
     pub(crate) root_best: Option<(Move, i32)>,
+    /// First root move searched in the running iteration.
+    pub(crate) root_first: Option<Move>,
+    /// A root move after the first one that the running iteration searched completely and
+    /// proved better than every move before it, with its exact score.
+    pub(crate) root_proven: Option<(Move, i32)>,
+    /// Root position key and best move of the last completed iteration of this search; that
+    /// move is searched first by the next iteration.
+    pub(crate) prev_best: Option<(u64, Move)>,
 }
 
 impl Default for Searcher {
@@ -233,6 +241,9 @@ impl Searcher {
             pv_table: vec![[Move::NULL; MAX_PLY]; MAX_PLY + 1],
             pv_len: [0; MAX_PLY],
             root_best: None,
+            root_first: None,
+            root_proven: None,
+            prev_best: None,
         }
     }
 
@@ -272,9 +283,11 @@ impl Searcher {
         }
     }
 
-    /// Sets the node counter to zero and marks the start of a new search in the TT.
+    /// Sets the node counter to zero, forgets the previous iteration's best move and marks the
+    /// start of a new search in the TT.
     pub fn reset_nodes(&mut self) {
         self.nodes = 0;
+        self.prev_best = None;
         self.tt.new_search();
     }
 
@@ -294,6 +307,17 @@ impl Searcher {
         self.root_best.map(|(m, _)| m)
     }
 
+    /// First root move searched by the last (possibly aborted) iteration.
+    pub fn root_first(&self) -> Option<Move> {
+        self.root_first
+    }
+
+    /// A root move that the last (possibly aborted) iteration searched completely after the
+    /// first move and proved better than it.
+    pub fn proven_best(&self) -> Option<Move> {
+        self.root_proven.map(|(m, _)| m)
+    }
+
     /// Runs one iteration at `depth` from `board`. Returns `None` if the iteration was aborted
     /// by `stop`, by `deadline_ms` (compared with [`now_ms`]) or by the node limit, or if the
     /// position has no legal moves. TT, killers and history are kept between calls.
@@ -308,6 +332,8 @@ impl Searcher {
         self.deadline = deadline_ms;
         self.seldepth = 0;
         self.root_best = None;
+        self.root_first = None;
+        self.root_proven = None;
         let mut b = board.clone();
         let depth = depth.clamp(1, (MAX_PLY - 1) as u32);
         let (best_move, score) = self.search_root(&mut b, depth as i32, stop)?;
@@ -318,6 +344,7 @@ impl Searcher {
         if pv.first() != Some(&best_move) {
             pv = vec![best_move];
         }
+        self.prev_best = Some((board.hash(), best_move));
         Some(IterationResult {
             depth,
             seldepth: self.seldepth.max(depth as usize) as u32,
@@ -384,6 +411,21 @@ impl Searcher {
                 None => {
                     if result.best_move.is_none() {
                         result.best_move = self.partial_best();
+                    } else {
+                        // Depth and score stay those of the last completed iteration: the
+                        // aborted one has no score for the whole position.
+                        let chosen = choose_after_abort(
+                            result.best_move,
+                            self.root_first,
+                            self.proven_best(),
+                        );
+                        if chosen != result.best_move {
+                            result.best_move = chosen;
+                            result.pv = self.pv_table[0][..self.pv_len[0]].to_vec();
+                            if result.pv.first() != chosen.as_ref() {
+                                result.pv = chosen.into_iter().collect();
+                            }
+                        }
                     }
                     break;
                 }
@@ -416,6 +458,22 @@ impl Searcher {
                         || self.deadline.is_some_and(|d| now_ms() >= d)));
         }
         self.aborted
+    }
+}
+
+/// The move to play when an iteration is aborted after earlier ones completed. `completed` is
+/// the best move of the last completed iteration, `first` the first root move the aborted
+/// iteration searched and `proven` a later move it searched completely and proved better than
+/// the first. The proven move is only trusted when the completed best move was searched first,
+/// so it was beaten by a real search at the new depth.
+pub fn choose_after_abort(
+    completed: Option<Move>,
+    first: Option<Move>,
+    proven: Option<Move>,
+) -> Option<Move> {
+    match (completed, proven) {
+        (Some(c), Some(p)) if first == Some(c) && p != c => Some(p),
+        _ => completed,
     }
 }
 
@@ -479,5 +537,96 @@ mod tests {
             assert_eq!(o, skill_offset(h * 0x1234_5678_9ABC, 1, mv, 160));
         }
         assert_eq!(skill_offset(5, 8, mv, 0), 0);
+    }
+
+    #[test]
+    fn choose_after_abort_trusts_only_a_proof_against_the_previous_best() {
+        let a = Move::from_raw(0x0111);
+        let b = Move::from_raw(0x0222);
+        let c = Move::from_raw(0x0333);
+        // The previous best was searched first and another move beat it.
+        assert_eq!(choose_after_abort(Some(a), Some(a), Some(b)), Some(b));
+        // Nothing proven, or the first move searched was not the previous best.
+        assert_eq!(choose_after_abort(Some(a), Some(a), None), Some(a));
+        assert_eq!(choose_after_abort(Some(a), Some(c), Some(b)), Some(a));
+        assert_eq!(choose_after_abort(Some(a), None, Some(b)), Some(a));
+        // No completed iteration: the caller falls back to the partial best itself.
+        assert_eq!(choose_after_abort(None, Some(a), Some(b)), None);
+    }
+
+    #[test]
+    fn previous_best_is_searched_first_without_the_tt_root_entry() {
+        // Qxf7+ is a capture, so plain ordering would try it first, but it loses the queen.
+        let board =
+            Board::from_fen("rnbqkbnr/ppp2ppp/3p4/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR w KQkq - 0 3")
+                .unwrap();
+        let stop = AtomicBool::new(false);
+        let mut s = Searcher::new(1);
+        s.reset_nodes();
+        let mut best = Move::NULL;
+        for depth in 1..=4 {
+            best = s.iterate(&board, depth, None, &stop).unwrap().best_move;
+        }
+        assert!(!best.is_capture());
+        // The TT root slot is lost (as if overwritten by another position).
+        s.tt.clear();
+        s.iterate(&board, 5, None, &stop).unwrap();
+        assert_eq!(s.root_first(), Some(best));
+        // Without the remembered move the capture would come first: the test is not vacuous.
+        s.tt.clear();
+        s.prev_best = None;
+        s.iterate(&board, 5, None, &stop).unwrap();
+        assert_ne!(s.root_first(), Some(best));
+    }
+
+    #[test]
+    fn aborted_iteration_plays_a_move_proven_better() {
+        let board = Board::from_fen(crate::bench::POSITIONS[11]).unwrap();
+        let stop = AtomicBool::new(false);
+        // A full search records each iteration's best move and cumulative node count.
+        let mut its = Vec::new();
+        Searcher::new(1).search(
+            &board,
+            &Limits {
+                depth: Some(6),
+                ..Limits::default()
+            },
+            &stop,
+            &mut |i| {
+                its.push((
+                    i.iteration.depth,
+                    i.iteration.best_move,
+                    i.iteration.score,
+                    i.iteration.nodes,
+                ))
+            },
+        );
+        let w = its
+            .windows(2)
+            .find(|w| w[0].1 != w[1].1)
+            .expect("the best move changes between two iterations");
+        let (prev_depth, prev_move, prev_score, prev_nodes) = w[0];
+        let (depth, new_move, _, nodes) = w[1];
+        let limited = |limit: u64| {
+            Searcher::new(1).search(
+                &board,
+                &Limits {
+                    depth: Some(depth),
+                    nodes: Some(limit),
+                    ..Limits::default()
+                },
+                &stop,
+                &mut |_| {},
+            )
+        };
+        // Stopped on the last node of the iteration: the new move was already proven better.
+        let r = limited(nodes - 1);
+        assert_eq!(r.best_move, Some(new_move));
+        assert_eq!(r.pv.first(), Some(&new_move));
+        assert_eq!((r.depth, r.score), (prev_depth, prev_score));
+        // Stopped right after the iteration started: the previous best stays.
+        let r = limited(prev_nodes + 1);
+        assert_eq!(r.best_move, Some(prev_move));
+        assert_eq!((r.depth, r.score), (prev_depth, prev_score));
     }
 }
