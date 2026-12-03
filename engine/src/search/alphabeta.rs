@@ -17,6 +17,10 @@ impl Searcher {
     /// At skill levels with noise every root move is searched with a full window, so each gets
     /// an exact score; the move with the best score plus its deterministic offset is chosen and
     /// its real score is returned.
+    ///
+    /// The previous iteration's best move is searched first, whatever the TT slot of the root
+    /// holds. A later move that beats it with a completed full-window search is recorded in
+    /// `root_proven`, so an aborted iteration can still play it (see [`choose_after_abort`](super::choose_after_abort)).
     pub(crate) fn search_root(
         &mut self,
         b: &mut Board,
@@ -30,7 +34,11 @@ impl Searcher {
         }
         self.pv_len[0] = 0;
         let noise = self.skill_noise();
-        let tt_move = self.tt.probe(b.hash(), 0).map_or(Move::NULL, |e| e.mv);
+        let hash = b.hash();
+        let tt_move = match self.prev_best {
+            Some((key, mv)) if key == hash && list.iter().any(|&m| m == mv) => mv,
+            _ => self.tt.probe(hash, 0).map_or(Move::NULL, |e| e.mv),
+        };
         let side = b.side_to_move().index();
         let mut ordered = OrderedMoves::new(
             b,
@@ -44,10 +52,12 @@ impl Searcher {
         let mut best_move = Move::NULL;
         let mut best_score = -INF;
         let mut best_noisy = i32::MIN;
-        let hash = b.hash();
 
         while let Some(mv) = ordered.next(&mut list) {
             let first = ordered.count() == 1;
+            if first {
+                self.root_first = Some(mv);
+            }
             b.make_move(mv);
             let score = if noise > 0 || first {
                 -self.negamax(b, depth - 1, 1, -beta, -alpha, stop, true)
@@ -79,6 +89,12 @@ impl Searcher {
                 best_move = mv;
                 self.root_best = Some((mv, score));
                 self.update_pv(0, mv);
+                // A later move that beat alpha: its null-window score was above alpha, so the
+                // full-window re-search ran and finished (no abort), and its exact score is
+                // above everything searched before it, the first move included.
+                if noise == 0 && !first && score > alpha {
+                    self.root_proven = Some((mv, score));
+                }
                 if noise == 0 && score > alpha {
                     alpha = score;
                 }
