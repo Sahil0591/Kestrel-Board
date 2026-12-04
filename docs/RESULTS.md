@@ -24,7 +24,10 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-03 | Never reduce killer moves in LMR (review fix 2) | `dd73154` (13101741) | `5f893a1` (11520015) | [0, 10] | 12440 | 4348 / 3965 / 4127 | +6.2 +/- 4.8 | +7.9 +/- 6.1 | 2.97 | passed |
 | 2026-12-03 | Keep the previous best root move first (review fix 3) | `ce8f8b8` (13101741) | `dd73154` (13101741) | [0, 10] | 7352 | 2569 / 2364 / 2419 | +7.1 +/- 5.7 | +9.9 +/- 7.9 | 2.96 | passed |
 | 2026-12-03 | Twofold repetition inside the tree, threefold across the root (review fix 4) | `49deb37` (13101741) | `ce8f8b8` (13101741) | [0, 10] | 1844 | 622 / 545 / 677 | -10.4 +/- 11.5 | -14.4 +/- 15.9 | -2.95 | rejected |
+| 2026-12-04 | Rare fifty-move, null move and killer cases (review fix 5) | `b9d3cae` (13101741) | `ce8f8b8` (13101741) | [-10, 0] | 19848 | 6618 / 6314 / 6916 | -5.2 +/- 3.7 | -6.8 +/- 4.8 | -2.96 | failed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
+
+Review fix 5 bundled three changes; clearing the killers at the start of each search is the one that touches every move, so its variation keeps only the two fifty-move fixes (`3c93b2e`), and the upgrades were rebuilt on top of that variation.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
