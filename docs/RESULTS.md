@@ -33,9 +33,12 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-05 | Static exchange evaluation | `56eb28b` (980574) | `58b7de4` (1922147) | [0, 10] | 2288 | 852 / 692 / 744 | +16.4 +/- 11.3 | +20.7 +/- 14.2 | 2.96 | passed |
 | 2026-12-05 | History gravity | `3a35bbb` (899002) | `56eb28b` (980574) | [0, 10] | 1044 | 392 / 353 / 299 | +31.0 +/- 16.4 | +40.2 +/- 21.1 | 2.97 | passed |
 | 2026-12-05 | Capture history (history / 16, capped at 1024) | `04529b1` (1072766) | `3a35bbb` (899002) | [0, 10] | 3484 | 1132 / 1179 / 1173 | -4.1 +/- 9.0 | -5.3 +/- 11.5 | -2.96 | failed |
+| 2026-12-05 | Capture history variation (history / 4, capped at 4096) | `3d79e98` (1051924) | `3a35bbb` (899002) | [0, 10] | 1642 | 523 / 532 / 587 | -13.6 +/- 13.3 | -17.2 +/- 16.8 | -3.01 | rejected |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
 Review fix 5 bundled three changes; clearing the killers at the start of each search is the one that touches every move, so its variation keeps only the two fifty-move fixes (`3c93b2e`), and the upgrades were rebuilt on top of that variation. The variation failed too, so fix 5 is rejected: its bench speed was about 3% lower than fix 3's (7.03 against 7.27 million nodes per second, same node count), more than two rare-case fixes are worth at this time control. The upgrades were rebuilt once more, directly on fix 3.
+
+Capture history failed with its history term too small to change which victim is taken first, and its variation, four times stronger, did worse, so it is rejected; continuation history, time management and singular extensions were rebuilt on history gravity without it.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
