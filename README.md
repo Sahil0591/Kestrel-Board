@@ -4,7 +4,7 @@
 
 **Live demo:** https://kestrelboard.vercel.app
 
-> **Status:** v2 (Kestrel engine in the browser, Play and Review modes) · **Next milestone:** v3 (self-trained NNUE)
+> **Status:** v2 (Kestrel engine in the browser, Play and Review modes) · **In progress:** v3a (stronger search), then v3b (self-trained NNUE)
 
 ## Names
 
@@ -65,8 +65,8 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 engine/      Kestrel engine (crate kestrel-engine): board, movegen, search, eval, UCI
 web/         TypeScript web app: board, eval bar, modes
 training/    Python: data pipeline, NNUE training, WDL model
-docs/        Architecture, ML pipeline, roadmap
-scripts/     check-all.sh, engine-match.sh, hook setup and repo checks (em-dash, docs, hooks)
+docs/        Architecture, ML pipeline, roadmap, research notes
+scripts/     check-all.sh, engine-match.sh (SPRT), baseline.sh, save-build.sh, hook setup and repo checks (em-dash, docs, hooks)
 .githooks/   commit-msg and pre-commit hooks
 ```
 
@@ -106,6 +106,8 @@ Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 - [ML pipeline](docs/ML_PIPELINE.md): datasets, NNUE, win/draw/loss model
 - [Roadmap](docs/ROADMAP.md): versions, milestones, checklists
 - [Design](docs/DESIGN.md): the "Magazine" UI spec, themes and colour modes
+- [v3 research](docs/research/0-approach.md): decisions and sources behind the v3 plan
+- [Testing](docs/TESTING.md) and [Results](docs/RESULTS.md): how engine changes are SPRT-tested, and every match result
 
 ## Credits
 

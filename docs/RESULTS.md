@@ -1,0 +1,44 @@
+# Results
+
+Every strength match of v3, kept or rejected, in the order they were played. How the matches are run: [TESTING.md](TESTING.md).
+
+Conditions for every row unless it says otherwise: fastchess, 8+0.08, `Hash=16`, one thread, `UHO_Lichess_4852_v1.epd` in random order with colours swapped per opening, concurrency 15, SPRT `alpha = beta = 0.05` with bounds in normalized Elo. W/D/L are from the new build's point of view. Builds are named by the short hash of the commit they were built from (`builds/kestrel-<hash>`).
+
+## Baseline rating
+
+Kestrel against Stockfish 19 limited with `UCI_LimitStrength`, 400 games per level.
+
+| Date | Kestrel build | Bench | vs UCI_Elo | Games | W / D / L | Score | Elo diff +/- | Estimate |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 1500 | 400 | 387 / 1 / 12 | 96.9% | +597 +/- 106 | |
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 1800 | 400 | 348 / 6 / 46 | 87.8% | +342 +/- 50 | |
+| 2026-12-02 | v2 (`02e172e`) | 14124800 | 2100 | 400 | 312 / 13 / 75 | 79.6% | +237 +/- 41 | **about 2340** |
+
+The v2 estimate comes from the 2100 match, the closest one: lopsided scores like 97% say little about the size of the gap. Kestrel is already well above the levels the plan guessed, so the repeat at the end of v3a also plays `UCI_Elo` 2400 and 2700 (for both v2 and the new build), giving matches near 50%. At about 2340, the SPRT bounds stay at `[0, 10]` and `[-10, 0]` (they tighten above about 2500).
+
+## SPRT matches
+
+| Date | Change | New (bench) | Old (bench) | Bounds | Games | W / D / L | Elo +/- | nElo +/- | LLR | Result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-02 | Keep the TT move at fail-low nodes (review fix 1) | `5f893a1` (11520015) | v2 `02e172e` (14124800) | [0, 10] | 950 | 389 / 268 / 293 | +35.2 +/- 18.2 | +43.0 +/- 22.1 | 2.97 | passed |
+| 2026-12-03 | Never reduce killer moves in LMR (review fix 2) | `dd73154` (13101741) | `5f893a1` (11520015) | [0, 10] | 12440 | 4348 / 3965 / 4127 | +6.2 +/- 4.8 | +7.9 +/- 6.1 | 2.97 | passed |
+| 2026-12-03 | Keep the previous best root move first (review fix 3) | `ce8f8b8` (13101741) | `dd73154` (13101741) | [0, 10] | 7352 | 2569 / 2364 / 2419 | +7.1 +/- 5.7 | +9.9 +/- 7.9 | 2.96 | passed |
+| 2026-12-03 | Twofold repetition inside the tree, threefold across the root (review fix 4) | `49deb37` (13101741) | `ce8f8b8` (13101741) | [0, 10] | 1844 | 622 / 545 / 677 | -10.4 +/- 11.5 | -14.4 +/- 15.9 | -2.95 | rejected |
+| 2026-12-04 | Rare fifty-move, null move and killer cases (review fix 5) | `b9d3cae` (13101741) | `ce8f8b8` (13101741) | [-10, 0] | 19848 | 6618 / 6314 / 6916 | -5.2 +/- 3.7 | -6.8 +/- 4.8 | -2.96 | failed |
+| 2026-12-04 | Fix 5 variation: only the two fifty-move fixes | `3c93b2e` (13101741) | `ce8f8b8` (13101741) | [-10, 0] | 5564 | 1828 / 1775 / 1961 | -8.3 +/- 6.7 | -11.4 +/- 9.1 | -2.94 | rejected |
+| 2026-12-04 | Aspiration windows | `2a69fa0` (12586598) | `ce8f8b8` (13101741) | [0, 10] | 7812 | 2773 / 2433 / 2606 | +7.4 +/- 6.0 | +9.6 +/- 7.7 | 2.98 | passed |
+| 2026-12-04 | Reverse futility pruning | `0de6a2e` (3603764) | `2a69fa0` (12586598) | [0, 10] | 496 | 214 / 158 / 124 | +63.8 +/- 24.1 | +82.8 +/- 30.6 | 2.95 | passed |
+| 2026-12-05 | Futility pruning | `1f3367a` (2802476) | `0de6a2e` (3603764) | [0, 10] | 1084 | 402 / 370 / 312 | +28.9 +/- 15.6 | +38.5 +/- 20.7 | 2.96 | passed |
+| 2026-12-05 | Late move pruning | `58b7de4` (1922147) | `1f3367a` (2802476) | [0, 10] | 968 | 380 / 301 / 287 | +33.5 +/- 17.2 | +42.9 +/- 21.9 | 2.97 | passed |
+| 2026-12-05 | Static exchange evaluation | `56eb28b` (980574) | `58b7de4` (1922147) | [0, 10] | 2288 | 852 / 692 / 744 | +16.4 +/- 11.3 | +20.7 +/- 14.2 | 2.96 | passed |
+| 2026-12-05 | History gravity | `3a35bbb` (899002) | `56eb28b` (980574) | [0, 10] | 1044 | 392 / 353 / 299 | +31.0 +/- 16.4 | +40.2 +/- 21.1 | 2.97 | passed |
+| 2026-12-05 | Capture history (history / 16, capped at 1024) | `04529b1` (1072766) | `3a35bbb` (899002) | [0, 10] | 3484 | 1132 / 1179 / 1173 | -4.1 +/- 9.0 | -5.3 +/- 11.5 | -2.96 | failed |
+| 2026-12-05 | Capture history variation (history / 4, capped at 4096) | `3d79e98` (1051924) | `3a35bbb` (899002) | [0, 10] | 1642 | 523 / 532 / 587 | -13.6 +/- 13.3 | -17.2 +/- 16.8 | -3.01 | rejected |
+
+Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
+
+Review fix 5 bundled three changes; clearing the killers at the start of each search is the one that touches every move, so its variation keeps only the two fifty-move fixes (`3c93b2e`), and the upgrades were rebuilt on top of that variation. The variation failed too, so fix 5 is rejected: its bench speed was about 3% lower than fix 3's (7.03 against 7.27 million nodes per second, same node count), more than two rare-case fixes are worth at this time control. The upgrades were rebuilt once more, directly on fix 3.
+
+Capture history failed with its history term too small to change which victim is taken first, and its variation, four times stronger, did worse, so it is rejected; continuation history, time management and singular extensions were rebuilt on history gravity without it.
+
+Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

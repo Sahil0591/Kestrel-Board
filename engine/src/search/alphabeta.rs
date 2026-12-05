@@ -1,26 +1,41 @@
 //! Negamax alpha-beta with principal variation search, check extension, mate distance pruning,
-//! null-move pruning, late move reductions and draw detection (repetition, fifty-move rule,
+//! reverse futility pruning, null-move pruning, futility pruning, late move pruning, static
+//! exchange (SEE) pruning, late move reductions and draw detection (repetition, fifty-move rule,
 //! insufficient material).
 
 use std::sync::atomic::AtomicBool;
 
-use super::ordering::OrderedMoves;
+use super::ordering::{history_bonus, history_update, OrderedMoves};
+use super::see::see_ge;
 use super::tt::Bound;
-use super::{skill_offset, Searcher, INF, MATE, MATE_BOUND, MAX_PLY};
+use super::{skill_offset, Frame, Searcher, INF, MATE, MATE_BOUND, MAX_PLY, NO_EVAL};
 use crate::board::{Board, Move, PieceType};
 use crate::movegen::{generate_legal, MoveList};
 
 impl Searcher {
-    /// Searches the root position to `depth`. Returns the best move and its score, or `None` if
-    /// there are no legal moves. On abort the returned values are meaningless (`self.aborted`).
+    /// Searches the root position to `depth` inside the window `(alpha, beta)` (fail-soft).
+    /// Returns the best move and its score, or `None` if there are no legal moves. A score
+    /// `<= alpha` is an upper bound (fail low: the move means nothing), a score `>= beta` a lower
+    /// bound (fail high: the move loop stops there); only a score strictly inside the window is
+    /// exact. On abort the returned values are meaningless (`self.aborted`).
     ///
-    /// At skill levels with noise every root move is searched with a full window, so each gets
-    /// an exact score; the move with the best score plus its deterministic offset is chosen and
-    /// its real score is returned.
+    /// At skill levels with noise the caller passes the full window and every root move is
+    /// searched with it, so each gets an exact score; the move with the best score plus its
+    /// deterministic offset is chosen and its real score is returned.
+    ///
+    /// `lead` (when legal) is searched first, whatever the TT slot of the root holds: the
+    /// previous iteration's best move, or the move that failed high in an earlier attempt at
+    /// this depth. A later move that beats every move before it with a completed full-window
+    /// re-search is recorded in `root_proven`, so an aborted iteration can still play it (see
+    /// [`choose_after_abort`](super::choose_after_abort)). `root_first` and `root_proven` are
+    /// kept across the aspiration re-searches of one iteration: `root_first` is the first move
+    /// of the first attempt, and every proof stays a proof against it.
     pub(crate) fn search_root(
         &mut self,
         b: &mut Board,
         depth: i32,
+        window: (i32, i32),
+        lead: Option<Move>,
         stop: &AtomicBool,
     ) -> Option<(Move, i32)> {
         let mut list = MoveList::new();
@@ -29,8 +44,14 @@ impl Searcher {
             return None;
         }
         self.pv_len[0] = 0;
+        // The root has no static eval: `improving` at ply 2 never compares against it.
+        self.stack[0] = Frame::EMPTY;
         let noise = self.skill_noise();
-        let tt_move = self.tt.probe(b.hash(), 0).map_or(Move::NULL, |e| e.mv);
+        let hash = b.hash();
+        let tt_move = match lead {
+            Some(mv) if list.iter().any(|&m| m == mv) => mv,
+            _ => self.tt.probe(hash, 0).map_or(Move::NULL, |e| e.mv),
+        };
         let side = b.side_to_move().index();
         let mut ordered = OrderedMoves::new(
             b,
@@ -39,15 +60,17 @@ impl Searcher {
             Some(&self.killers[0]),
             Some(&self.history[side]),
         );
-        let mut alpha = -INF;
-        let beta = INF;
+        let (alpha0, beta) = window;
+        let mut alpha = alpha0;
         let mut best_move = Move::NULL;
         let mut best_score = -INF;
         let mut best_noisy = i32::MIN;
-        let hash = b.hash();
 
         while let Some(mv) = ordered.next(&mut list) {
             let first = ordered.count() == 1;
+            if first && self.root_first.is_none() {
+                self.root_first = Some(mv);
+            }
             b.make_move(mv);
             let score = if noise > 0 || first {
                 -self.negamax(b, depth - 1, 1, -beta, -alpha, stop, true)
@@ -77,14 +100,28 @@ impl Searcher {
                 best_noisy = noisy;
                 best_score = score;
                 best_move = mv;
-                self.root_best = Some((mv, score));
+                // Below the window the score is only an upper bound: no fallback move.
+                if score > alpha0 {
+                    self.root_best = Some((mv, score));
+                }
                 self.update_pv(0, mv);
+                // A later move that beat alpha: its null-window score was above alpha, so the
+                // re-search ran and finished (no abort), and its score (exact, or a lower bound
+                // when it fails high) is above everything searched before it, the first move
+                // included.
+                if noise == 0 && !first && score > alpha {
+                    self.root_proven = Some((mv, score));
+                }
                 if noise == 0 && score > alpha {
                     alpha = score;
                 }
+                if score >= beta {
+                    break;
+                }
             }
         }
-        if !self.aborted && !best_move.is_null() {
+        // Only an exact score goes to the TT; a failed aspiration attempt stores nothing.
+        if !self.aborted && !best_move.is_null() && best_score > alpha0 && best_score < beta {
             self.tt
                 .store(hash, best_move, best_score, depth, Bound::Exact, 0);
         }
@@ -163,11 +200,24 @@ impl Searcher {
             }
         }
 
+        // Static eval, once per node (none in check), and the per-ply stack entry. It is written
+        // before any child is searched, so no stale value from another branch is read below.
+        let static_eval = if in_check { NO_EVAL } else { self.evaluate(b) };
+        self.stack[ply] = Frame { static_eval };
+        let improving = improving(&self.stack, ply);
+
+        // Reverse futility pruning: near the horizon, a static eval far above beta is trusted.
+        if rfp_allowed(pv_node, in_check, depth, beta, static_eval)
+            && static_eval - rfp_margin(depth, improving) >= beta
+        {
+            return static_eval;
+        }
+
         // Null-move pruning: if passing still fails high, the position is good enough.
         if allow_null && !pv_node && !in_check && depth >= 3 && beta.abs() < MATE_BOUND {
             let us = b.side_to_move();
             let non_pawn = b.colors(us) & !(b.pieces(PieceType::Pawn) | b.pieces(PieceType::King));
-            if non_pawn.any() && self.evaluate(b) >= beta {
+            if non_pawn.any() && static_eval >= beta {
                 let r = 2 + depth / 6;
                 b.make_null_move();
                 let score = -self.negamax(b, depth - 1 - r, ply + 1, -beta, -beta + 1, stop, false);
@@ -196,25 +246,77 @@ impl Searcher {
         let mut best_move = Move::NULL;
         let mut quiets_tried: [Move; 64] = [Move::NULL; 64];
         let mut quiet_count = 0;
+        // Futility pruning: the node-level conditions once, the margin test per move below.
+        let futility_value = if fp_allowed(pv_node, in_check, depth, alpha, beta, static_eval) {
+            Some(static_eval + fp_margin(depth, improving))
+        } else {
+            None
+        };
+        // Late move pruning: after `lmp_limit` quiet moves have been searched, the remaining
+        // quiet moves are skipped (`skip_quiets`). The picker hands out the winning captures and
+        // queen promotions before the quiets and the losing captures and underpromotions after
+        // them, so the loop keeps going and only the prunable quiets are passed over.
+        let lmp_limit = if lmp_allowed(pv_node, in_check, depth, alpha, beta) {
+            Some(lmp_limit(depth, improving))
+        } else {
+            None
+        };
+        let mut quiets_searched = 0;
+        let mut skip_quiets = false;
+        // SEE pruning: the node-level conditions once, the exchange test per move below.
+        let see_allowed = see_prune_allowed(pv_node, in_check, depth, alpha, beta);
 
         while let Some(mv) = ordered.next(&mut list) {
             let index = ordered.count() - 1;
             let quiet = !mv.is_capture() && !mv.is_promotion();
+            let killer = killers.contains(&mv);
+            // The exchange test needs the position before the move; whether the move gives check
+            // is only known after it. A quiet move already skipped by late move pruning (unless
+            // it gives check, and then SEE pruning keeps it too) needs no exchange test, nor does
+            // a capture the picker found to win material, since it passes every threshold <= 0.
+            let see_losing = see_allowed
+                && see_move_candidate(index, mv.is_promotion(), killer, mv == tt_move)
+                && !(quiet && skip_quiets)
+                && (quiet || ordered.last_is_bad_capture())
+                && !see_ge(b, mv, see_threshold(depth, quiet));
             b.make_move(mv);
             let gives_check = b.in_check();
+            if see_losing && !gives_check {
+                b.unmake_move();
+                // Same bookkeeping as late move pruning: the skipped move is assumed not to beat
+                // alpha, so `best` is raised to alpha; it is not a searched move.
+                best = best.max(alpha);
+                continue;
+            }
+            if skip_quiets && lmp_move_prunable(quiet, gives_check, killer, mv == tt_move) {
+                b.unmake_move();
+                // As with futility pruning, the skipped move is assumed not to beat alpha, so
+                // `best` is raised to alpha (the node is non-PV: alpha is still the original
+                // null-window alpha here, since any score above it is a cutoff). A fail-low
+                // result is then alpha, an upper bound that also covers the unsearched moves,
+                // never the possibly lower or mated score of the moves searched. It is not a
+                // searched move: no `best_move`, no PV and no history penalty.
+                best = best.max(alpha);
+                continue;
+            }
+            if let Some(fv) = futility_value {
+                if fv <= alpha && fp_move_prunable(index, quiet, gives_check) {
+                    b.unmake_move();
+                    // The skipped move is assumed to score at most `fv` (<= alpha), so `best` is
+                    // raised to it: a fail-low result then stays an honest upper bound for the
+                    // skipped moves too, instead of the possibly much lower score of the moves
+                    // that were searched. It is not a searched move: no `best_move`, no PV and
+                    // no entry in `quiets_tried` (no history penalty).
+                    best = best.max(fv);
+                    continue;
+                }
+            }
             let new_depth = depth - 1;
             let score = if index == 0 {
                 -self.negamax(b, new_depth, ply + 1, -beta, -alpha, stop, true)
             } else {
-                let reduction = if depth >= 3 && index >= 3 && quiet && !in_check && !gives_check {
-                    if index >= 8 {
-                        2
-                    } else {
-                        1
-                    }
-                } else {
-                    0
-                };
+                let reduction =
+                    lmr_reduction(depth, index, quiet && !in_check && !gives_check, killer);
                 let mut s = -self.negamax(
                     b,
                     new_depth - reduction,
@@ -255,6 +357,12 @@ impl Searcher {
                 quiets_tried[quiet_count] = mv;
                 quiet_count += 1;
             }
+            if quiet {
+                quiets_searched += 1;
+                if lmp_limit.is_some_and(|limit| quiets_searched >= limit) {
+                    skip_quiets = true;
+                }
+            }
         }
 
         let bound = if best >= beta {
@@ -264,30 +372,456 @@ impl Searcher {
         } else {
             Bound::Upper
         };
-        self.tt.store(hash, best_move, best, depth, bound, ply);
+        // At a fail-low node no move is really best: store none, so the table keeps the move
+        // from an earlier visit of this position.
+        let tt_store_move = if bound == Bound::Upper {
+            Move::NULL
+        } else {
+            best_move
+        };
+        self.tt.store(hash, tt_store_move, best, depth, bound, ply);
         best
     }
 
     /// Killer and history update after a quiet move caused a beta cutoff; quiet moves tried
-    /// before it are penalised.
+    /// before it are penalised. History uses gravity, so every entry stays within
+    /// `[-HISTORY_MAX, HISTORY_MAX]` without halving.
     fn reward_quiet(&mut self, side: usize, ply: usize, mv: Move, depth: i32, failed: &[Move]) {
         let k = &mut self.killers[ply];
         if k[0] != mv {
             k[1] = k[0];
             k[0] = mv;
         }
-        let bonus = (depth * depth).min(400);
+        let bonus = history_bonus(depth);
         let h = &mut self.history[side];
-        h[mv.from().index()][mv.to().index()] += bonus;
+        history_update(&mut h[mv.from().index()][mv.to().index()], bonus);
         for m in failed {
-            h[m.from().index()][m.to().index()] -= bonus;
+            history_update(&mut h[m.from().index()][m.to().index()], -bonus);
         }
-        if h[mv.from().index()][mv.to().index()].abs() > 100_000 {
-            for row in h.iter_mut() {
-                for v in row.iter_mut() {
-                    *v /= 2;
-                }
-            }
+    }
+}
+
+/// Deepest remaining depth at which reverse futility pruning is tried.
+const RFP_MAX_DEPTH: i32 = 6;
+/// Reverse futility margin per ply of remaining depth, in cp.
+const RFP_MARGIN_PER_PLY: i32 = 80;
+
+/// Reverse futility margin: grows with depth, one ply less when the position is improving.
+fn rfp_margin(depth: i32, improving: bool) -> i32 {
+    RFP_MARGIN_PER_PLY * (depth - improving as i32)
+}
+
+/// Whether reverse futility pruning may be tried at a node (the margin test comes after): not
+/// at PV nodes, not in check, only near the horizon, and never against a mate bound or with a
+/// mate-like static eval. (A singular extension's excluded search must skip it too, once there
+/// is one.)
+fn rfp_allowed(pv_node: bool, in_check: bool, depth: i32, beta: i32, static_eval: i32) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= RFP_MAX_DEPTH
+        && beta.abs() < MATE_BOUND
+        && static_eval != NO_EVAL
+        && static_eval.abs() < MATE_BOUND
+}
+
+/// Deepest remaining depth at which futility pruning is tried.
+const FP_MAX_DEPTH: i32 = 5;
+/// Futility margin at depth 0, in cp.
+const FP_MARGIN_BASE: i32 = 90;
+/// Futility margin per ply of remaining depth, in cp.
+const FP_MARGIN_PER_PLY: i32 = 90;
+
+/// Futility margin: grows with depth, one ply more when the position is improving (an improving
+/// eval is trusted less to stay below alpha).
+fn fp_margin(depth: i32, improving: bool) -> i32 {
+    FP_MARGIN_BASE + FP_MARGIN_PER_PLY * (depth + improving as i32)
+}
+
+/// Whether futility pruning may be tried at a node (the per-move test and the margin test come
+/// after): not at PV nodes, not in check, only near the horizon, and never against a mate bound
+/// or with a mate-like static eval.
+fn fp_allowed(
+    pv_node: bool,
+    in_check: bool,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    static_eval: i32,
+) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= FP_MAX_DEPTH
+        && alpha.abs() < MATE_BOUND
+        && beta.abs() < MATE_BOUND
+        && static_eval != NO_EVAL
+        && static_eval.abs() < MATE_BOUND
+}
+
+/// Whether a move may be skipped by futility pruning: never the first move (so every node
+/// searches at least one move), never a capture or promotion, never a move that gives check.
+fn fp_move_prunable(index: usize, quiet: bool, gives_check: bool) -> bool {
+    index > 0 && quiet && !gives_check
+}
+
+/// Deepest remaining depth at which late move pruning is tried.
+const LMP_MAX_DEPTH: i32 = 6;
+/// Base of the late move pruning limit, in quiet moves.
+const LMP_BASE: i32 = 4;
+
+/// Number of quiet moves searched at a node before late move pruning skips the remaining quiet
+/// moves: `4 + depth^2` when improving, half of that when not.
+fn lmp_limit(depth: i32, improving: bool) -> usize {
+    let limit = LMP_BASE + depth * depth;
+    (if improving { limit } else { limit / 2 }) as usize
+}
+
+/// Whether late move pruning may be tried at a node: not at PV nodes, not in check, only near
+/// the horizon, and never against a mate bound.
+fn lmp_allowed(pv_node: bool, in_check: bool, depth: i32, alpha: i32, beta: i32) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= LMP_MAX_DEPTH
+        && alpha.abs() < MATE_BOUND
+        && beta.abs() < MATE_BOUND
+}
+
+/// Whether a move may be skipped once the late move pruning limit is reached: only a quiet move
+/// (no capture, no promotion) that gives no check and is neither a killer nor the TT move.
+fn lmp_move_prunable(quiet: bool, gives_check: bool, killer: bool, tt_move: bool) -> bool {
+    quiet && !gives_check && !killer && !tt_move
+}
+
+/// Deepest remaining depth at which SEE pruning is tried.
+const SEE_MAX_DEPTH: i32 = 6;
+/// A capture is skipped when it loses more than this much material per ply of depth, in cp.
+const SEE_CAPTURE_MARGIN: i32 = 90;
+/// A quiet move is skipped when it loses more than this times depth squared, in cp.
+const SEE_QUIET_MARGIN: i32 = 20;
+
+/// The SEE threshold a move must reach not to be skipped: `-90 * depth` for captures,
+/// `-20 * depth^2` for quiet moves.
+fn see_threshold(depth: i32, quiet: bool) -> i32 {
+    if quiet {
+        -SEE_QUIET_MARGIN * depth * depth
+    } else {
+        -SEE_CAPTURE_MARGIN * depth
+    }
+}
+
+/// Whether SEE pruning may be tried at a node: not at PV nodes, not in check, only near the
+/// horizon, and never against a mate bound.
+fn see_prune_allowed(pv_node: bool, in_check: bool, depth: i32, alpha: i32, beta: i32) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= SEE_MAX_DEPTH
+        && alpha.abs() < MATE_BOUND
+        && beta.abs() < MATE_BOUND
+}
+
+/// Whether a move may be skipped by SEE pruning, before the exchange test (and the check test,
+/// which comes after the move is made): never the first move, a promotion, a killer or the TT
+/// move.
+fn see_move_candidate(index: usize, promotion: bool, killer: bool, tt_move: bool) -> bool {
+    index > 0 && !promotion && !killer && !tt_move
+}
+
+/// Whether the static eval at `ply` is higher than at `ply - 2` (the same side's previous
+/// node). When `ply - 2` was in check, `ply - 4` is used; with no eval to compare, `false`.
+fn improving(stack: &[Frame], ply: usize) -> bool {
+    let eval = stack[ply].static_eval;
+    if eval == NO_EVAL {
+        return false;
+    }
+    let earlier = [2, 4]
+        .into_iter()
+        .filter(|&back| ply >= back)
+        .map(|back| stack[ply - back].static_eval)
+        .find(|&e| e != NO_EVAL);
+    earlier.is_some_and(|e| eval > e)
+}
+
+/// Late move reduction for the move at `index` in the ordered list. Only quiet moves played
+/// out of and without giving check (`reducible`) are reduced, and never a killer move: killers
+/// are the quiet moves most likely to cause a cutoff.
+fn lmr_reduction(depth: i32, index: usize, reducible: bool, killer: bool) -> i32 {
+    if depth >= 3 && index >= 3 && reducible && !killer {
+        if index >= 8 {
+            2
+        } else {
+            1
         }
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::Square;
+
+    #[test]
+    fn reward_quiet_raises_the_cutoff_move_and_lowers_the_tried_ones() {
+        use super::super::ordering::HISTORY_MAX;
+        let board = Board::startpos();
+        let cut = board.parse_uci_move("g1f3").unwrap();
+        let tried = board.parse_uci_move("a2a3").unwrap();
+        let mut s = Searcher::new(1);
+        for _ in 0..1_000 {
+            s.reward_quiet(0, 0, cut, 30, &[tried]);
+        }
+        let h = |s: &Searcher, m: Move| s.history[0][m.from().index()][m.to().index()];
+        assert!(h(&s, cut) > 0 && h(&s, cut) <= HISTORY_MAX);
+        assert!(h(&s, tried) < 0 && h(&s, tried) >= -HISTORY_MAX);
+        assert_eq!(s.killers[0][0], cut);
+        // The other side's table is untouched.
+        assert!(s.history[1].iter().flatten().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn lmr_never_reduces_killer_moves() {
+        // A late quiet move is reduced, a killer at the same index is not.
+        assert_eq!(lmr_reduction(6, 4, true, false), 1);
+        assert_eq!(lmr_reduction(6, 4, true, true), 0);
+        assert_eq!(lmr_reduction(6, 10, true, false), 2);
+        assert_eq!(lmr_reduction(6, 10, true, true), 0);
+        // The other conditions are unchanged.
+        assert_eq!(lmr_reduction(2, 10, true, false), 0);
+        assert_eq!(lmr_reduction(6, 2, true, false), 0);
+        assert_eq!(lmr_reduction(6, 10, false, false), 0);
+    }
+
+    #[test]
+    fn rfp_margin_grows_with_depth_and_shrinks_when_improving() {
+        assert_eq!(rfp_margin(1, false), 80);
+        assert_eq!(rfp_margin(1, true), 0);
+        assert_eq!(rfp_margin(3, false), 240);
+        assert_eq!(rfp_margin(3, true), 160);
+        assert_eq!(rfp_margin(6, false), 480);
+    }
+
+    #[test]
+    fn rfp_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(rfp_allowed(false, false, 1, 0, 500));
+        assert!(rfp_allowed(false, false, RFP_MAX_DEPTH, -300, 500));
+        assert!(!rfp_allowed(true, false, 3, 0, 500));
+        assert!(!rfp_allowed(false, true, 3, 0, NO_EVAL));
+        assert!(!rfp_allowed(false, true, 3, 0, 500));
+        assert!(!rfp_allowed(false, false, RFP_MAX_DEPTH + 1, 0, 500));
+        assert!(!rfp_allowed(false, false, 3, MATE_BOUND, 500));
+        assert!(!rfp_allowed(false, false, 3, -MATE_BOUND, 500));
+        assert!(!rfp_allowed(false, false, 3, MATE - 5, 500));
+        assert!(!rfp_allowed(false, false, 3, 0, NO_EVAL));
+        assert!(!rfp_allowed(false, false, 3, 0, MATE_BOUND));
+    }
+
+    #[test]
+    fn fp_margin_grows_with_depth_and_when_improving() {
+        assert_eq!(fp_margin(1, false), 180);
+        assert_eq!(fp_margin(1, true), 270);
+        assert_eq!(fp_margin(2, false), 270);
+        assert_eq!(fp_margin(5, false), 540);
+        assert_eq!(fp_margin(5, true), 630);
+    }
+
+    #[test]
+    fn fp_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(fp_allowed(false, false, 1, -1, 0, -500));
+        assert!(fp_allowed(false, false, FP_MAX_DEPTH, 299, 300, -500));
+        assert!(!fp_allowed(true, false, 3, -1, 1, -500));
+        assert!(!fp_allowed(false, true, 3, -1, 0, NO_EVAL));
+        assert!(!fp_allowed(false, true, 3, -1, 0, -500));
+        assert!(!fp_allowed(false, false, FP_MAX_DEPTH + 1, -1, 0, -500));
+        let m = MATE_BOUND;
+        assert!(!fp_allowed(false, false, 3, m, m + 1, -500));
+        assert!(!fp_allowed(false, false, 3, -m - 1, -m, -500));
+        assert!(!fp_allowed(false, false, 3, MATE - 6, MATE - 5, -500));
+        assert!(!fp_allowed(false, false, 3, -1, 0, NO_EVAL));
+        assert!(!fp_allowed(false, false, 3, -1, 0, -MATE_BOUND));
+    }
+
+    #[test]
+    fn fp_never_prunes_the_first_move_captures_promotions_or_checks() {
+        assert!(fp_move_prunable(1, true, false));
+        assert!(fp_move_prunable(20, true, false));
+        assert!(!fp_move_prunable(0, true, false));
+        // `quiet` is false for captures and promotions.
+        assert!(!fp_move_prunable(5, false, false));
+        assert!(!fp_move_prunable(5, true, true));
+    }
+
+    #[test]
+    fn fp_prunes_quiets_and_keeps_a_valid_upper_bound() {
+        // Black is a queen down; a null window far above the static eval at depth 1. Quiet
+        // moves after the first are skipped, so fewer nodes than without pruning are searched,
+        // and the fail-low score stays at or below alpha.
+        let fen = "3qk3/8/8/8/8/8/8/QQ3K2 b - - 0 1";
+        assert!(!Board::from_fen(fen).unwrap().in_check());
+        let (_, _, eval) = probe(fen, 1, 0, 1);
+        let alpha = eval + fp_margin(1, false) + 50;
+        let (score, nodes, _) = probe(fen, 1, alpha, alpha + 1);
+        assert!(score <= alpha);
+        // The same depth with a PV window (no futility pruning) searches more nodes.
+        let (_, pv_nodes, _) = probe(fen, 1, alpha - 1, alpha + 1);
+        assert!(nodes < pv_nodes, "{nodes} vs {pv_nodes}");
+    }
+
+    #[test]
+    fn lmp_limit_is_quadratic_and_halved_when_not_improving() {
+        assert_eq!(lmp_limit(1, true), 5);
+        assert_eq!(lmp_limit(1, false), 2);
+        assert_eq!(lmp_limit(3, true), 13);
+        assert_eq!(lmp_limit(3, false), 6);
+        assert_eq!(lmp_limit(6, true), 40);
+        assert_eq!(lmp_limit(6, false), 20);
+    }
+
+    #[test]
+    fn lmp_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(lmp_allowed(false, false, 1, -1, 0));
+        assert!(lmp_allowed(false, false, LMP_MAX_DEPTH, 299, 300));
+        assert!(!lmp_allowed(true, false, 3, -1, 1));
+        assert!(!lmp_allowed(false, true, 3, -1, 0));
+        assert!(!lmp_allowed(false, false, LMP_MAX_DEPTH + 1, -1, 0));
+        let m = MATE_BOUND;
+        assert!(!lmp_allowed(false, false, 3, m, m + 1));
+        assert!(!lmp_allowed(false, false, 3, -m - 1, -m));
+        assert!(!lmp_allowed(false, false, 3, MATE - 6, MATE - 5));
+        assert!(!lmp_allowed(false, false, 3, -MATE + 5, -MATE + 6));
+    }
+
+    #[test]
+    fn lmp_never_prunes_killers_the_tt_move_captures_promotions_or_checks() {
+        assert!(lmp_move_prunable(true, false, false, false));
+        // `quiet` is false for captures and promotions.
+        assert!(!lmp_move_prunable(false, false, false, false));
+        assert!(!lmp_move_prunable(true, true, false, false));
+        assert!(!lmp_move_prunable(true, false, true, false));
+        assert!(!lmp_move_prunable(true, false, false, true));
+    }
+
+    #[test]
+    fn lmp_skips_late_quiets_and_keeps_a_valid_upper_bound() {
+        // Only quiet moves (no captures, few checks). A null window just above the static eval
+        // at depth 1: futility pruning does not apply (its margin is larger), so without late
+        // move pruning every legal move would reach the quiescence search and count a node.
+        let fen = "7k/8/8/8/8/8/8/1N2KB2 w - - 0 1";
+        let b = Board::from_fen(fen).unwrap();
+        let mut list = MoveList::new();
+        generate_legal(&b, &mut list);
+        let (_, _, eval) = probe(fen, 1, 0, 1);
+        let alpha = eval + 100;
+        assert!(eval + fp_margin(1, false) > alpha);
+        let (score, nodes, _) = probe(fen, 1, alpha, alpha + 1);
+        assert!(score <= alpha);
+        assert!(
+            (nodes as usize) < 1 + list.len(),
+            "{nodes} nodes for {} moves",
+            list.len()
+        );
+        // A PV window (no late move pruning) searches every move.
+        let (_, pv_nodes, _) = probe(fen, 1, alpha - 1, alpha + 1);
+        assert!((pv_nodes as usize) > list.len(), "{pv_nodes}");
+    }
+
+    #[test]
+    fn see_thresholds_are_linear_for_captures_and_quadratic_for_quiets() {
+        assert_eq!(see_threshold(1, false), -90);
+        assert_eq!(see_threshold(4, false), -360);
+        assert_eq!(see_threshold(1, true), -20);
+        assert_eq!(see_threshold(3, true), -180);
+        assert_eq!(see_threshold(SEE_MAX_DEPTH, true), -720);
+    }
+
+    #[test]
+    fn see_pruning_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(see_prune_allowed(false, false, 1, -1, 0));
+        assert!(see_prune_allowed(false, false, SEE_MAX_DEPTH, 299, 300));
+        assert!(!see_prune_allowed(true, false, 3, -1, 1));
+        assert!(!see_prune_allowed(false, true, 3, -1, 0));
+        assert!(!see_prune_allowed(false, false, SEE_MAX_DEPTH + 1, -1, 0));
+        let m = MATE_BOUND;
+        assert!(!see_prune_allowed(false, false, 3, m, m + 1));
+        assert!(!see_prune_allowed(false, false, 3, -m - 1, -m));
+    }
+
+    #[test]
+    fn see_pruning_spares_the_first_move_promotions_killers_and_the_tt_move() {
+        assert!(see_move_candidate(1, false, false, false));
+        assert!(!see_move_candidate(0, false, false, false));
+        assert!(!see_move_candidate(3, true, false, false));
+        assert!(!see_move_candidate(3, false, true, false));
+        assert!(!see_move_candidate(3, false, false, true));
+    }
+
+    fn stack_of(evals: &[i32]) -> Vec<Frame> {
+        evals
+            .iter()
+            .map(|&static_eval| Frame { static_eval })
+            .collect()
+    }
+
+    #[test]
+    fn improving_compares_with_two_or_four_plies_up() {
+        // Two plies up is known: higher is improving, equal or lower is not.
+        assert!(improving(&stack_of(&[NO_EVAL, 0, 10, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 20, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 30, 0, 20]), 4));
+        // Two plies up was in check: four plies up is used.
+        assert!(improving(&stack_of(&[10, 0, NO_EVAL, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[30, 0, NO_EVAL, 0, 20]), 4));
+        // Nothing to compare with, or in check now: not improving.
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, NO_EVAL, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 20]), 2));
+        assert!(!improving(&stack_of(&[NO_EVAL, 50]), 1));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 10, 0, NO_EVAL]), 4));
+    }
+
+    /// Runs `negamax` at ply 1 on a fresh searcher; returns the score and the node count.
+    fn probe(fen: &str, depth: i32, alpha: i32, beta: i32) -> (i32, u64, i32) {
+        let mut searcher = Searcher::new(1);
+        let mut b = Board::from_fen(fen).unwrap();
+        let eval = searcher.evaluate(&b);
+        let stop = AtomicBool::new(false);
+        let score = searcher.negamax(&mut b, depth, 1, alpha, beta, &stop, true);
+        (score, searcher.nodes, eval)
+    }
+
+    #[test]
+    fn rfp_returns_the_static_eval_without_searching_children() {
+        // White is a queen up: far above a null window at 0.
+        let fen = "4k3/8/8/8/8/8/8/3QK3 w - - 0 1";
+        let (score, nodes, eval) = probe(fen, 2, -1, 0);
+        assert_eq!(nodes, 1);
+        assert_eq!(score, eval);
+        // A PV window or a mate bound: searched.
+        assert!(probe(fen, 2, -1, 1).1 > 1);
+        assert!(probe(fen, 2, -MATE + 10, -MATE + 11).1 > 1);
+        // Too deep for RFP (null move then searches children).
+        assert!(probe(fen, RFP_MAX_DEPTH + 1, -1, 0).1 > 1);
+        // In check (the black rook gives check): searched.
+        assert!(probe("4k3/8/8/8/8/8/8/3QK2r w - - 0 1", 2, -1000, -999).1 > 1);
+    }
+
+    #[test]
+    fn fail_low_store_keeps_the_tt_move() {
+        let mut searcher = Searcher::new(1);
+        let mut b = Board::startpos();
+        let hash = b.hash();
+        // A marker move that no search of this position can choose (e2 is occupied).
+        let marker = Move::new(Square::E1, Square::E2, Move::QUIET);
+        searcher.tt.store(hash, marker, 0, 0, Bound::Lower, 0);
+        let stop = AtomicBool::new(false);
+        // Every move fails low against a window far above any real score.
+        let alpha = 5_000;
+        let score = searcher.negamax(&mut b, 2, 1, alpha, alpha + 1, &stop, false);
+        assert!(score <= alpha);
+        let e = searcher.tt.probe(hash, 1).unwrap();
+        assert_eq!(e.bound, Bound::Upper);
+        assert_eq!(e.depth, 2);
+        assert_eq!(
+            e.mv, marker,
+            "an upper-bound store must not replace the TT move"
+        );
     }
 }

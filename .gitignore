@@ -19,3 +19,7 @@ coverage/
 # agent orchestration (local only)
 .agent/
 .claude/worktrees/
+
+# engine testing (local only): kept builds, match output, book, Stockfish
+builds/
+tools/

@@ -11,6 +11,7 @@
 pub mod alphabeta;
 pub mod ordering;
 pub mod qsearch;
+pub mod see;
 pub mod tt;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +31,99 @@ pub const MAX_PLY: usize = 128;
 pub const MATE_BOUND: i32 = MATE - MAX_PLY as i32;
 /// Strongest `Skill Level`.
 pub const MAX_SKILL: u8 = 8;
+/// First iteration depth that searches the root with an aspiration window.
+pub const ASP_MIN_DEPTH: u32 = 4;
+/// Initial half-width of the aspiration window around the previous iteration's score, in cp.
+pub const ASP_DELTA: i32 = 25;
+/// Once the doubled half-width exceeds this, the re-search uses the full window.
+pub const ASP_MAX_DELTA: i32 = 500;
+/// Static eval marker of a ply without one (in check, or the root).
+pub(crate) const NO_EVAL: i32 = i32::MIN;
+
+/// What the search remembers about one ply of the current path. `negamax` writes the entry of
+/// its ply on entry (before any child is searched), so an entry read at `ply - 2` always
+/// belongs to an ancestor of the current node, never to another branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    /// Static eval of the node, [`NO_EVAL`] when in check.
+    pub(crate) static_eval: i32,
+}
+
+impl Frame {
+    /// An entry without a static eval.
+    pub(crate) const EMPTY: Frame = Frame {
+        static_eval: NO_EVAL,
+    };
+}
+
+/// The root window of one aspiration attempt: `(alpha, beta)` and the current half-width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AspirationWindow {
+    /// Lower bound: a root score at or below it is a fail low.
+    pub alpha: i32,
+    /// Upper bound: a root score at or above it is a fail high.
+    pub beta: i32,
+    /// Half-width used for the next widening.
+    pub delta: i32,
+}
+
+impl AspirationWindow {
+    /// The full window `(-INF, INF)`: every score is exact.
+    pub const FULL: AspirationWindow = AspirationWindow {
+        alpha: -INF,
+        beta: INF,
+        delta: INF,
+    };
+
+    /// The first window of an iteration at `depth`. Narrow (`prev +- ASP_DELTA`) from
+    /// [`ASP_MIN_DEPTH`] on when the previous iteration's score is known and not a mate score,
+    /// and when there is no skill noise (noise needs an exact score for every root move);
+    /// otherwise the full window.
+    pub fn initial(prev_score: Option<i32>, depth: u32, noise: i32) -> AspirationWindow {
+        match prev_score {
+            Some(s) if depth >= ASP_MIN_DEPTH && noise == 0 && s.abs() < MATE_BOUND => {
+                AspirationWindow {
+                    alpha: (s - ASP_DELTA).max(-INF),
+                    beta: (s + ASP_DELTA).min(INF),
+                    delta: ASP_DELTA,
+                }
+            }
+            _ => AspirationWindow::FULL,
+        }
+    }
+
+    /// True for the full window.
+    pub fn is_full(&self) -> bool {
+        self.alpha <= -INF && self.beta >= INF
+    }
+
+    /// The window for the re-search after the root returned `score`, or `None` when `score` is
+    /// exact (strictly inside the window, or any score of the full window). Only the failing
+    /// side moves, to `score -+ delta`; then `delta` doubles, and once it exceeds
+    /// [`ASP_MAX_DELTA`], or when `score` is a mate score, the full window is used.
+    pub fn next(&self, score: i32) -> Option<AspirationWindow> {
+        if self.is_full() || (score > self.alpha && score < self.beta) {
+            return None;
+        }
+        let delta = self.delta.saturating_mul(2);
+        if delta > ASP_MAX_DELTA || score.abs() >= MATE_BOUND {
+            return Some(AspirationWindow::FULL);
+        }
+        Some(if score <= self.alpha {
+            AspirationWindow {
+                alpha: (score - self.delta).max(-INF),
+                beta: self.beta,
+                delta,
+            }
+        } else {
+            AspirationWindow {
+                alpha: self.alpha,
+                beta: (score + self.delta).min(INF),
+                delta,
+            }
+        })
+    }
+}
 
 /// Limits of one `go` command. All `None` and `infinite == false` means "search until stopped".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,6 +284,9 @@ pub struct SearchResult {
 pub struct Searcher {
     pub(crate) tt: Tt,
     pub(crate) killers: Vec<[Move; 2]>,
+    /// Quiet-move history `[side][from][to]`. Kept across searches (cleared only by
+    /// `ucinewgame`): history gravity keeps every entry within `[-HISTORY_MAX, HISTORY_MAX]`,
+    /// so it needs no halving, clearing or ageing to stay bounded.
     pub(crate) history: [[[i32; 64]; 64]; 2],
     pub(crate) evaluator: Box<dyn Evaluator>,
     pub(crate) skill: u8,
@@ -201,8 +298,26 @@ pub struct Searcher {
     pub(crate) node_limit: Option<u64>,
     pub(crate) pv_table: Vec<[Move; MAX_PLY]>,
     pub(crate) pv_len: [usize; MAX_PLY],
+    /// Per-ply search stack, indexed by ply (on the heap: the wasm32 stack is only 1 MB).
+    pub(crate) stack: Vec<Frame>,
     /// Best root move found so far in the running iteration (fallback when aborted).
     pub(crate) root_best: Option<(Move, i32)>,
+    /// First root move searched in the running iteration.
+    pub(crate) root_first: Option<Move>,
+    /// A root move after the first one that the running iteration searched completely and
+    /// proved better than every move before it, with its exact score.
+    pub(crate) root_proven: Option<(Move, i32)>,
+    /// Root position key and best move of the last completed iteration of this search; that
+    /// move is searched first by the next iteration.
+    pub(crate) prev_best: Option<(u64, Move)>,
+    /// Score of the last completed iteration of this search: the centre of the next
+    /// iteration's aspiration window.
+    pub(crate) prev_score: Option<i32>,
+    /// Number of aspiration re-searches (fail low or fail high) since the last
+    /// [`Searcher::reset_nodes`].
+    pub(crate) researches: u64,
+    /// Root window of the last attempt of the last completed iteration.
+    pub(crate) last_window: AspirationWindow,
 }
 
 impl Default for Searcher {
@@ -232,7 +347,14 @@ impl Searcher {
             node_limit: None,
             pv_table: vec![[Move::NULL; MAX_PLY]; MAX_PLY + 1],
             pv_len: [0; MAX_PLY],
+            stack: vec![Frame::EMPTY; MAX_PLY + 4],
             root_best: None,
+            root_first: None,
+            root_proven: None,
+            prev_best: None,
+            prev_score: None,
+            researches: 0,
+            last_window: AspirationWindow::FULL,
         }
     }
 
@@ -272,9 +394,13 @@ impl Searcher {
         }
     }
 
-    /// Sets the node counter to zero and marks the start of a new search in the TT.
+    /// Sets the node counter to zero, forgets the previous iteration's best move and score and
+    /// marks the start of a new search in the TT.
     pub fn reset_nodes(&mut self) {
         self.nodes = 0;
+        self.prev_best = None;
+        self.prev_score = None;
+        self.researches = 0;
         self.tt.new_search();
     }
 
@@ -294,9 +420,24 @@ impl Searcher {
         self.root_best.map(|(m, _)| m)
     }
 
+    /// First root move searched by the last (possibly aborted) iteration.
+    pub fn root_first(&self) -> Option<Move> {
+        self.root_first
+    }
+
+    /// A root move that the last (possibly aborted) iteration searched completely after the
+    /// first move and proved better than it.
+    pub fn proven_best(&self) -> Option<Move> {
+        self.root_proven.map(|(m, _)| m)
+    }
+
     /// Runs one iteration at `depth` from `board`. Returns `None` if the iteration was aborted
     /// by `stop`, by `deadline_ms` (compared with [`now_ms`]) or by the node limit, or if the
     /// position has no legal moves. TT, killers and history are kept between calls.
+    ///
+    /// The root is searched with an [`AspirationWindow`] around the previous iteration's score
+    /// and re-searched with a wider one until the score lands inside, so the returned score is
+    /// always exact. An abort during a re-search returns `None` like any other abort.
     pub fn iterate(
         &mut self,
         board: &Board,
@@ -308,16 +449,48 @@ impl Searcher {
         self.deadline = deadline_ms;
         self.seldepth = 0;
         self.root_best = None;
+        self.root_first = None;
+        self.root_proven = None;
         let mut b = board.clone();
         let depth = depth.clamp(1, (MAX_PLY - 1) as u32);
-        let (best_move, score) = self.search_root(&mut b, depth as i32, stop)?;
-        if self.aborted {
-            return None;
-        }
+        let hash = board.hash();
+        let mut lead = self
+            .prev_best
+            .and_then(|(key, mv)| (key == hash).then_some(mv));
+        let mut window = AspirationWindow::initial(self.prev_score, depth, self.skill_noise());
+        let (best_move, score) = loop {
+            let (mv, score) = self.search_root(
+                &mut b,
+                depth as i32,
+                (window.alpha, window.beta),
+                lead,
+                stop,
+            )?;
+            if self.aborted {
+                return None;
+            }
+            match window.next(score) {
+                None => {
+                    self.last_window = window;
+                    break (mv, score);
+                }
+                Some(next) => {
+                    self.researches += 1;
+                    // A fail-high move is searched first by the re-search; after a fail low
+                    // the move means nothing and the order stays.
+                    if score >= window.beta {
+                        lead = Some(mv);
+                    }
+                    window = next;
+                }
+            }
+        };
         let mut pv: Vec<Move> = self.pv_table[0][..self.pv_len[0]].to_vec();
         if pv.first() != Some(&best_move) {
             pv = vec![best_move];
         }
+        self.prev_best = Some((hash, best_move));
+        self.prev_score = Some(score);
         Some(IterationResult {
             depth,
             seldepth: self.seldepth.max(depth as usize) as u32,
@@ -384,6 +557,21 @@ impl Searcher {
                 None => {
                     if result.best_move.is_none() {
                         result.best_move = self.partial_best();
+                    } else {
+                        // Depth and score stay those of the last completed iteration: the
+                        // aborted one has no score for the whole position.
+                        let chosen = choose_after_abort(
+                            result.best_move,
+                            self.root_first,
+                            self.proven_best(),
+                        );
+                        if chosen != result.best_move {
+                            result.best_move = chosen;
+                            result.pv = self.pv_table[0][..self.pv_len[0]].to_vec();
+                            if result.pv.first() != chosen.as_ref() {
+                                result.pv = chosen.into_iter().collect();
+                            }
+                        }
                     }
                     break;
                 }
@@ -419,6 +607,22 @@ impl Searcher {
     }
 }
 
+/// The move to play when an iteration is aborted after earlier ones completed. `completed` is
+/// the best move of the last completed iteration, `first` the first root move the aborted
+/// iteration searched and `proven` a later move it searched completely and proved better than
+/// the first. The proven move is only trusted when the completed best move was searched first,
+/// so it was beaten by a real search at the new depth.
+pub fn choose_after_abort(
+    completed: Option<Move>,
+    first: Option<Move>,
+    proven: Option<Move>,
+) -> Option<Move> {
+    match (completed, proven) {
+        (Some(c), Some(p)) if first == Some(c) && p != c => Some(p),
+        _ => completed,
+    }
+}
+
 /// Deterministic noise in `[-range, range]` for a root move, seeded from the position, the skill
 /// level and the move (splitmix64), so weak levels make repeatable human-like mistakes.
 pub fn skill_offset(hash: u64, level: u8, mv: Move, range: i32) -> i32 {
@@ -435,6 +639,154 @@ pub fn skill_offset(hash: u64, level: u8, mv: Move, range: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aspiration_window_starts_narrow_only_when_it_can() {
+        let w = AspirationWindow::initial(Some(40), ASP_MIN_DEPTH, 0);
+        assert_eq!((w.alpha, w.beta, w.delta), (15, 65, ASP_DELTA));
+        assert!(!w.is_full());
+        // Shallow iterations, no previous score, mate scores and skill noise: full window.
+        assert!(AspirationWindow::initial(Some(40), ASP_MIN_DEPTH - 1, 0).is_full());
+        assert!(AspirationWindow::initial(None, 10, 0).is_full());
+        assert!(AspirationWindow::initial(Some(MATE - 5), 10, 0).is_full());
+        assert!(AspirationWindow::initial(Some(-MATE + 8), 10, 0).is_full());
+        assert!(AspirationWindow::initial(Some(40), 10, 40).is_full());
+    }
+
+    #[test]
+    fn aspiration_window_widens_only_the_failing_side() {
+        let w = AspirationWindow::initial(Some(0), 6, 0);
+        // Inside the window: exact, no re-search.
+        assert_eq!(w.next(0), None);
+        assert_eq!(w.next(24), None);
+        assert_eq!(w.next(-24), None);
+        // Fail low at the bound or below it: only alpha moves, delta doubles.
+        let low = w.next(-25).unwrap();
+        assert_eq!((low.alpha, low.beta, low.delta), (-50, 25, 50));
+        let low = w.next(-90).unwrap();
+        assert_eq!((low.alpha, low.beta, low.delta), (-115, 25, 50));
+        // Fail high: only beta moves.
+        let high = w.next(25).unwrap();
+        assert_eq!((high.alpha, high.beta, high.delta), (-25, 50, 50));
+        let high2 = high.next(70).unwrap();
+        assert_eq!((high2.alpha, high2.beta, high2.delta), (-25, 120, 100));
+        // The full window never fails.
+        assert_eq!(AspirationWindow::FULL.next(-MATE), None);
+        assert_eq!(AspirationWindow::FULL.next(MATE - 1), None);
+    }
+
+    #[test]
+    fn aspiration_window_falls_back_to_full() {
+        // Doubling: 25, 50, 100, 200, 400 are used, 800 is over the limit.
+        let mut w = AspirationWindow::initial(Some(0), 6, 0);
+        let mut deltas = vec![w.delta];
+        while !w.is_full() {
+            w = w.next(w.beta).unwrap();
+            deltas.push(w.delta);
+        }
+        assert_eq!(deltas, vec![25, 50, 100, 200, 400, INF]);
+        // A mate score outside the window goes straight to the full window.
+        let w = AspirationWindow::initial(Some(300), 6, 0);
+        assert!(w.next(MATE - 3).unwrap().is_full());
+        assert!(w.next(-MATE + 4).unwrap().is_full());
+    }
+
+    #[test]
+    fn completed_iterations_report_exact_scores() {
+        let stop = AtomicBool::new(false);
+        let mut researched = 0;
+        for fen in crate::bench::POSITIONS.iter().take(12) {
+            let board = Board::from_fen(fen).unwrap();
+            let mut s = Searcher::new(4);
+            s.reset_nodes();
+            for depth in 1..=7 {
+                let Some(it) = s.iterate(&board, depth, None, &stop) else {
+                    break; // no legal moves
+                };
+                let w = s.last_window;
+                assert!(
+                    w.is_full() || (w.alpha < it.score && it.score < w.beta),
+                    "{fen} depth {depth}: {} outside {w:?}",
+                    it.score
+                );
+                if depth < ASP_MIN_DEPTH {
+                    assert!(w.is_full() && s.researches == 0);
+                }
+                assert_eq!(it.pv.first(), Some(&it.best_move));
+                assert!(board.legal_moves().contains(it.best_move));
+                // The root TT entry holds the exact result of the completed attempt.
+                let e = s.tt.probe(board.hash(), 0).unwrap();
+                assert_eq!((e.mv, e.score), (it.best_move, it.score));
+            }
+            researched += s.researches;
+        }
+        assert!(researched > 0, "no position failed low or high");
+    }
+
+    #[test]
+    fn skill_noise_keeps_the_full_window() {
+        let board = Board::from_fen(crate::bench::POSITIONS[3]).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut s = Searcher::new(1);
+        s.set_skill(4);
+        s.reset_nodes();
+        for depth in 1..=6 {
+            s.iterate(&board, depth, None, &stop).unwrap();
+            assert!(s.last_window.is_full());
+        }
+        assert_eq!(s.researches, 0);
+    }
+
+    #[test]
+    fn abort_during_a_re_search_keeps_the_last_completed_iteration() {
+        let stop = AtomicBool::new(false);
+        let limits = |depth, nodes| Limits {
+            depth: Some(depth),
+            nodes,
+            ..Limits::default()
+        };
+        let mut checked = 0;
+        for fen in crate::bench::POSITIONS.iter() {
+            let board = Board::from_fen(fen).unwrap();
+            let mut its = Vec::new();
+            let mut researches = Vec::new();
+            let mut s = Searcher::new(1);
+            s.search(&board, &limits(8, None), &stop, &mut |i| {
+                its.push(i.iteration.clone());
+            });
+            // Re-run iteration by iteration to see which depths re-searched.
+            let mut t = Searcher::new(1);
+            t.reset_nodes();
+            for d in 1..=its.len() as u32 {
+                let before = t.researches;
+                t.iterate(&board, d, None, &stop).unwrap();
+                researches.push(t.researches > before);
+            }
+            let Some(k) = (1..its.len()).find(|&k| researches[k]) else {
+                continue;
+            };
+            let (prev, it) = (&its[k - 1], &its[k]);
+            // Stop at several points inside the iteration that re-searched.
+            for step in 1..8u64 {
+                let limit = prev.nodes + (it.nodes - prev.nodes) * step / 8;
+                let r = Searcher::new(1).search(
+                    &board,
+                    &limits(it.depth, Some(limit)),
+                    &stop,
+                    &mut |_| {},
+                );
+                assert_eq!((r.depth, r.score), (prev.depth, prev.score), "{fen}");
+                let mv = r.best_move.unwrap();
+                assert!(board.legal_moves().contains(mv));
+                assert_eq!(r.pv.first(), Some(&mv));
+            }
+            checked += 1;
+            if checked == 2 {
+                break;
+            }
+        }
+        assert!(checked > 0, "no iteration re-searched");
+    }
 
     #[test]
     fn uci_scores() {
@@ -479,5 +831,96 @@ mod tests {
             assert_eq!(o, skill_offset(h * 0x1234_5678_9ABC, 1, mv, 160));
         }
         assert_eq!(skill_offset(5, 8, mv, 0), 0);
+    }
+
+    #[test]
+    fn choose_after_abort_trusts_only_a_proof_against_the_previous_best() {
+        let a = Move::from_raw(0x0111);
+        let b = Move::from_raw(0x0222);
+        let c = Move::from_raw(0x0333);
+        // The previous best was searched first and another move beat it.
+        assert_eq!(choose_after_abort(Some(a), Some(a), Some(b)), Some(b));
+        // Nothing proven, or the first move searched was not the previous best.
+        assert_eq!(choose_after_abort(Some(a), Some(a), None), Some(a));
+        assert_eq!(choose_after_abort(Some(a), Some(c), Some(b)), Some(a));
+        assert_eq!(choose_after_abort(Some(a), None, Some(b)), Some(a));
+        // No completed iteration: the caller falls back to the partial best itself.
+        assert_eq!(choose_after_abort(None, Some(a), Some(b)), None);
+    }
+
+    #[test]
+    fn previous_best_is_searched_first_without_the_tt_root_entry() {
+        // Qxf7+ is a capture, so plain ordering would try it first, but it loses the queen.
+        let board =
+            Board::from_fen("rnbqkbnr/ppp2ppp/3p4/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR w KQkq - 0 3")
+                .unwrap();
+        let stop = AtomicBool::new(false);
+        let mut s = Searcher::new(1);
+        s.reset_nodes();
+        let mut best = Move::NULL;
+        for depth in 1..=4 {
+            best = s.iterate(&board, depth, None, &stop).unwrap().best_move;
+        }
+        assert!(!best.is_capture());
+        // The TT root slot is lost (as if overwritten by another position).
+        s.tt.clear();
+        s.iterate(&board, 5, None, &stop).unwrap();
+        assert_eq!(s.root_first(), Some(best));
+        // Without the remembered move the capture would come first: the test is not vacuous.
+        s.tt.clear();
+        s.prev_best = None;
+        s.iterate(&board, 5, None, &stop).unwrap();
+        assert_ne!(s.root_first(), Some(best));
+    }
+
+    #[test]
+    fn aborted_iteration_plays_a_move_proven_better() {
+        let board = Board::from_fen(crate::bench::POSITIONS[11]).unwrap();
+        let stop = AtomicBool::new(false);
+        // A full search records each iteration's best move and cumulative node count.
+        let mut its = Vec::new();
+        Searcher::new(1).search(
+            &board,
+            &Limits {
+                depth: Some(6),
+                ..Limits::default()
+            },
+            &stop,
+            &mut |i| {
+                its.push((
+                    i.iteration.depth,
+                    i.iteration.best_move,
+                    i.iteration.score,
+                    i.iteration.nodes,
+                ))
+            },
+        );
+        let w = its
+            .windows(2)
+            .find(|w| w[0].1 != w[1].1)
+            .expect("the best move changes between two iterations");
+        let (prev_depth, prev_move, prev_score, prev_nodes) = w[0];
+        let (depth, new_move, _, nodes) = w[1];
+        let limited = |limit: u64| {
+            Searcher::new(1).search(
+                &board,
+                &Limits {
+                    depth: Some(depth),
+                    nodes: Some(limit),
+                    ..Limits::default()
+                },
+                &stop,
+                &mut |_| {},
+            )
+        };
+        // Stopped on the last node of the iteration: the new move was already proven better.
+        let r = limited(nodes - 1);
+        assert_eq!(r.best_move, Some(new_move));
+        assert_eq!(r.pv.first(), Some(&new_move));
+        assert_eq!((r.depth, r.score), (prev_depth, prev_score));
+        // Stopped right after the iteration started: the previous best stays.
+        let r = limited(prev_nodes + 1);
+        assert_eq!(r.best_move, Some(prev_move));
+        assert_eq!((r.depth, r.score), (prev_depth, prev_score));
     }
 }

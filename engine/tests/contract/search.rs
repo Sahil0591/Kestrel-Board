@@ -103,6 +103,13 @@ fn finds_mate_in_two() {
     assert_mate("k7/8/8/1K6/8/8/8/7R w - - 0 1", 2);
 }
 
+#[test]
+fn finds_mate_in_three() {
+    // Two rook mates, found with reverse futility pruning on.
+    assert_mate("8/6k1/8/8/8/8/1R6/R5K1 w - - 0 1", 3);
+    assert_mate("7k/8/8/8/8/8/R7/R5K1 w - - 0 1", 3);
+}
+
 /// Deterministic splitmix64.
 struct Rng(u64);
 

@@ -1,6 +1,7 @@
 //! Quiescence search: at the horizon, keep searching captures and queen promotions until the
-//! position is quiet, so the evaluation is never taken in the middle of an exchange. In check,
-//! every legal evasion is searched (there is no stand-pat), so mates at the horizon are seen.
+//! position is quiet, so the evaluation is never taken in the middle of an exchange. Captures
+//! that lose material by static exchange evaluation are skipped. In check, every legal evasion
+//! is searched (there is no stand-pat), so mates at the horizon are seen.
 
 use std::sync::atomic::AtomicBool;
 
@@ -53,6 +54,12 @@ impl Searcher {
 
         let mut ordered = OrderedMoves::new(b, &list, Move::NULL, None, None);
         while let Some(mv) = ordered.next(&mut list) {
+            // A losing capture (SEE below 0, judged by the move ordering) is not searched: the
+            // stand-pat score is already a better bound for it. Not in check, where every
+            // evasion counts.
+            if !in_check && ordered.last_is_bad_capture() {
+                continue;
+            }
             b.make_move(mv);
             let score = -self.qsearch(b, ply + 1, -beta, -alpha, stop);
             b.unmake_move();

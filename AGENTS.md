@@ -18,7 +18,10 @@ These rules apply to every change in this repository, whether made by a person o
 | Web checks | `cd web && npm run lint && npm run typecheck && npm test && npm run build` (`npm test` builds `kestrel.wasm` first and checks it against the native bench) |
 | Engine checks | `cd engine && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | Engine bench (node count for engine commit bodies) | `cd engine && cargo run --release -- bench` (prints `Bench: <number>`) |
-| Engine strength match (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |
+| Keep a release build for matches | `bash scripts/save-build.sh` (copies it to `builds/kestrel-<short-hash>`, gitignored) |
+| SPRT of an engine change (needs fastchess and the book in `tools/`, see `docs/TESTING.md`) | `SPRT=1 OLD=builds/kestrel-<old>.exe bash scripts/engine-match.sh` (gainer bounds `[0, 10]` by default; non-regression: add `ELO0=-10 ELO1=0`) |
+| Baseline rating against Stockfish (optional, slow) | `STOCKFISH=tools/stockfish/stockfish-windows-x86-64-universal.exe bash scripts/baseline.sh` |
+| Engine strength match, quick (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |
 | Training checks | `cd training && pip install -e ".[dev]" && pytest` |
 
 ## Commits
@@ -27,6 +30,7 @@ These rules apply to every change in this repository, whether made by a person o
 - **Few commits.** Commit one complete, working, tested unit of work at a time, never every small edit.
 - **No co-author or attribution lines of any kind.** No `Co-authored-by:`, no "Generated with" footers, no tool or agent signatures. If a tool adds these by default, turn that off or strip them before committing.
 - **Engine commits** (anything that changes search or evaluation behaviour) put the bench node count in the body as `Bench: <number>` (Stockfish convention), from `cargo run --release -- bench`.
+- **From v3 on, every engine change is SPRT-tested** against the current best build (`docs/TESTING.md`) and kept only if it passes. The commit body carries the SPRT line before the bench, e.g. `SPRT 8+0.08 [0,10]: 4102 games, +11.3 +/- 6.0 Elo, LLR 2.95`, and every match, kept or rejected, is recorded in `docs/RESULTS.md`.
 - Only commit when every check and test passes (`bash scripts/check-all.sh`).
 - Never use `--no-verify` to skip hooks.
 

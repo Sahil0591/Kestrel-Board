@@ -5,13 +5,14 @@
 //! handles incoming lines (such as `stop`) between calls. Iterative deepening runs one iteration
 //! per step where it can; an iteration cut off by the slice is retried in the next step with a
 //! longer slice, and the transposition table keeps the work already done. `stop` prints the
-//! `bestmove` immediately.
+//! `bestmove` immediately. As in [`crate::search::Searcher::search`], a root move that the
+//! last cut-off iteration proved better than the previous best is played instead of it.
 
 use std::sync::atomic::AtomicBool;
 
 use crate::board::Move;
 use crate::clock::now_ms;
-use crate::search::{IterationResult, Limits, SearchInfo, MAX_PLY};
+use crate::search::{choose_after_abort, IterationResult, Limits, SearchInfo, MAX_PLY};
 use crate::uci::{Control, UciEngine};
 
 /// Shortest time slice per step, in milliseconds.
@@ -28,6 +29,9 @@ struct Running {
     max_depth: u32,
     slice: f64,
     best: Option<IterationResult>,
+    /// First root move and proven better move of the last cut-off iteration (`None` after an
+    /// iteration completes).
+    cut_off: Option<(Option<Move>, Option<Move>)>,
     /// All iterations are done; a `go infinite` waits here for `stop`.
     finished: bool,
 }
@@ -125,6 +129,7 @@ impl Session {
             max_depth: max_depth.clamp(1, (MAX_PLY - 1) as u32),
             slice: self.min_slice,
             best: None,
+            cut_off: None,
             finished: false,
         });
     }
@@ -159,11 +164,14 @@ impl Session {
                 }
                 .to_uci());
                 run.best = Some(it);
+                run.cut_off = None;
                 run.depth += 1;
                 run.slice = self.min_slice;
                 done = run.depth > run.max_depth || run.soft.is_some_and(|s| now >= s);
             }
             None => {
+                let searcher = self.engine.searcher_mut();
+                run.cut_off = Some((searcher.root_first(), searcher.proven_best()));
                 if run.hard.is_some_and(|h| now >= h) || nodes_done {
                     done = true;
                 } else {
@@ -188,11 +196,13 @@ impl Session {
         let Some(run) = self.running.take() else {
             return;
         };
-        let mv: Option<Move> = run
-            .best
-            .map(|b| b.best_move)
-            .or_else(|| self.engine.searcher_mut().partial_best())
-            .or_else(|| self.engine.board().legal_moves().iter().next().copied());
+        let completed = run.best.map(|b| b.best_move);
+        let mv: Option<Move> = match run.cut_off {
+            Some((first, proven)) => choose_after_abort(completed, first, proven),
+            None => completed,
+        }
+        .or_else(|| self.engine.searcher_mut().partial_best())
+        .or_else(|| self.engine.board().legal_moves().iter().next().copied());
         match mv {
             Some(m) => out(&format!("bestmove {}", m.to_uci())),
             None => out("bestmove (none)"),
@@ -312,5 +322,34 @@ mod tests {
         assert!(out.last().unwrap().starts_with("bestmove "));
         assert!(!s.is_searching());
         assert!(!s.command("quit", &mut |_| {}));
+    }
+
+    #[test]
+    fn stop_after_a_cut_off_iteration_plays_the_proven_move() {
+        let mut s = Session::new();
+        let mut out = run(&mut s, &["position startpos", "go infinite"]);
+        s.step(&mut |l| out.push(l.to_string()));
+        let board = s.engine.board().clone();
+        let e2e4 = board.parse_uci_move("e2e4").unwrap();
+        let d2d4 = board.parse_uci_move("d2d4").unwrap();
+        let g1f3 = board.parse_uci_move("g1f3").unwrap();
+        let run_state = s.running.as_mut().unwrap();
+        let mut it = run_state.best.clone().expect("depth 1 completed");
+        it.best_move = e2e4;
+        run_state.best = Some(it);
+        // The cut-off iteration searched the previous best first and proved d2d4 better.
+        run_state.cut_off = Some((Some(e2e4), Some(d2d4)));
+        s.command("stop", &mut |l| out.push(l.to_string()));
+        assert_eq!(out.last().unwrap(), "bestmove d2d4");
+        // A proof against another first move is ignored.
+        let mut out = run(&mut s, &["position startpos", "go infinite"]);
+        s.step(&mut |l| out.push(l.to_string()));
+        let run_state = s.running.as_mut().unwrap();
+        let mut it = run_state.best.clone().expect("depth 1 completed");
+        it.best_move = e2e4;
+        run_state.best = Some(it);
+        run_state.cut_off = Some((Some(g1f3), Some(d2d4)));
+        s.command("stop", &mut |l| out.push(l.to_string()));
+        assert_eq!(out.last().unwrap(), "bestmove e2e4");
     }
 }
