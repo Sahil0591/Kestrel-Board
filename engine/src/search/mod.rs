@@ -36,6 +36,24 @@ pub const ASP_MIN_DEPTH: u32 = 4;
 pub const ASP_DELTA: i32 = 25;
 /// Once the doubled half-width exceeds this, the re-search uses the full window.
 pub const ASP_MAX_DELTA: i32 = 500;
+/// Static eval marker of a ply without one (in check, or the root).
+pub(crate) const NO_EVAL: i32 = i32::MIN;
+
+/// What the search remembers about one ply of the current path. `negamax` writes the entry of
+/// its ply on entry (before any child is searched), so an entry read at `ply - 2` always
+/// belongs to an ancestor of the current node, never to another branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    /// Static eval of the node, [`NO_EVAL`] when in check.
+    pub(crate) static_eval: i32,
+}
+
+impl Frame {
+    /// An entry without a static eval.
+    pub(crate) const EMPTY: Frame = Frame {
+        static_eval: NO_EVAL,
+    };
+}
 
 /// The root window of one aspiration attempt: `(alpha, beta)` and the current half-width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +294,8 @@ pub struct Searcher {
     pub(crate) node_limit: Option<u64>,
     pub(crate) pv_table: Vec<[Move; MAX_PLY]>,
     pub(crate) pv_len: [usize; MAX_PLY],
+    /// Per-ply search stack, indexed by ply (on the heap: the wasm32 stack is only 1 MB).
+    pub(crate) stack: Vec<Frame>,
     /// Best root move found so far in the running iteration (fallback when aborted).
     pub(crate) root_best: Option<(Move, i32)>,
     /// First root move searched in the running iteration.
@@ -323,6 +343,7 @@ impl Searcher {
             node_limit: None,
             pv_table: vec![[Move::NULL; MAX_PLY]; MAX_PLY + 1],
             pv_len: [0; MAX_PLY],
+            stack: vec![Frame::EMPTY; MAX_PLY + 4],
             root_best: None,
             root_first: None,
             root_proven: None,

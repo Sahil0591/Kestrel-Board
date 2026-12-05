@@ -1,12 +1,12 @@
 //! Negamax alpha-beta with principal variation search, check extension, mate distance pruning,
-//! null-move pruning, late move reductions and draw detection (repetition, fifty-move rule,
-//! insufficient material).
+//! reverse futility pruning, null-move pruning, late move reductions and draw detection
+//! (repetition, fifty-move rule, insufficient material).
 
 use std::sync::atomic::AtomicBool;
 
 use super::ordering::OrderedMoves;
 use super::tt::Bound;
-use super::{skill_offset, Searcher, INF, MATE, MATE_BOUND, MAX_PLY};
+use super::{skill_offset, Frame, Searcher, INF, MATE, MATE_BOUND, MAX_PLY, NO_EVAL};
 use crate::board::{Board, Move, PieceType};
 use crate::movegen::{generate_legal, MoveList};
 
@@ -42,6 +42,8 @@ impl Searcher {
             return None;
         }
         self.pv_len[0] = 0;
+        // The root has no static eval: `improving` at ply 2 never compares against it.
+        self.stack[0] = Frame::EMPTY;
         let noise = self.skill_noise();
         let hash = b.hash();
         let tt_move = match lead {
@@ -196,11 +198,24 @@ impl Searcher {
             }
         }
 
+        // Static eval, once per node (none in check), and the per-ply stack entry. It is written
+        // before any child is searched, so no stale value from another branch is read below.
+        let static_eval = if in_check { NO_EVAL } else { self.evaluate(b) };
+        self.stack[ply] = Frame { static_eval };
+        let improving = improving(&self.stack, ply);
+
+        // Reverse futility pruning: near the horizon, a static eval far above beta is trusted.
+        if rfp_allowed(pv_node, in_check, depth, beta, static_eval)
+            && static_eval - rfp_margin(depth, improving) >= beta
+        {
+            return static_eval;
+        }
+
         // Null-move pruning: if passing still fails high, the position is good enough.
         if allow_null && !pv_node && !in_check && depth >= 3 && beta.abs() < MATE_BOUND {
             let us = b.side_to_move();
             let non_pawn = b.colors(us) & !(b.pieces(PieceType::Pawn) | b.pieces(PieceType::King));
-            if non_pawn.any() && self.evaluate(b) >= beta {
+            if non_pawn.any() && static_eval >= beta {
                 let r = 2 + depth / 6;
                 b.make_null_move();
                 let score = -self.negamax(b, depth - 1 - r, ply + 1, -beta, -beta + 1, stop, false);
@@ -329,6 +344,44 @@ impl Searcher {
     }
 }
 
+/// Deepest remaining depth at which reverse futility pruning is tried.
+const RFP_MAX_DEPTH: i32 = 6;
+/// Reverse futility margin per ply of remaining depth, in cp.
+const RFP_MARGIN_PER_PLY: i32 = 80;
+
+/// Reverse futility margin: grows with depth, one ply less when the position is improving.
+fn rfp_margin(depth: i32, improving: bool) -> i32 {
+    RFP_MARGIN_PER_PLY * (depth - improving as i32)
+}
+
+/// Whether reverse futility pruning may be tried at a node (the margin test comes after): not
+/// at PV nodes, not in check, only near the horizon, and never against a mate bound or with a
+/// mate-like static eval. (A singular extension's excluded search must skip it too, once there
+/// is one.)
+fn rfp_allowed(pv_node: bool, in_check: bool, depth: i32, beta: i32, static_eval: i32) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= RFP_MAX_DEPTH
+        && beta.abs() < MATE_BOUND
+        && static_eval != NO_EVAL
+        && static_eval.abs() < MATE_BOUND
+}
+
+/// Whether the static eval at `ply` is higher than at `ply - 2` (the same side's previous
+/// node). When `ply - 2` was in check, `ply - 4` is used; with no eval to compare, `false`.
+fn improving(stack: &[Frame], ply: usize) -> bool {
+    let eval = stack[ply].static_eval;
+    if eval == NO_EVAL {
+        return false;
+    }
+    let earlier = [2, 4]
+        .into_iter()
+        .filter(|&back| ply >= back)
+        .map(|back| stack[ply - back].static_eval)
+        .find(|&e| e != NO_EVAL);
+    earlier.is_some_and(|e| eval > e)
+}
+
 /// Late move reduction for the move at `index` in the ordered list. Only quiet moves played
 /// out of and without giving check (`reducible`) are reduced, and never a killer move: killers
 /// are the quiet moves most likely to cause a cutoff.
@@ -360,6 +413,79 @@ mod tests {
         assert_eq!(lmr_reduction(2, 10, true, false), 0);
         assert_eq!(lmr_reduction(6, 2, true, false), 0);
         assert_eq!(lmr_reduction(6, 10, false, false), 0);
+    }
+
+    #[test]
+    fn rfp_margin_grows_with_depth_and_shrinks_when_improving() {
+        assert_eq!(rfp_margin(1, false), 80);
+        assert_eq!(rfp_margin(1, true), 0);
+        assert_eq!(rfp_margin(3, false), 240);
+        assert_eq!(rfp_margin(3, true), 160);
+        assert_eq!(rfp_margin(6, false), 480);
+    }
+
+    #[test]
+    fn rfp_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(rfp_allowed(false, false, 1, 0, 500));
+        assert!(rfp_allowed(false, false, RFP_MAX_DEPTH, -300, 500));
+        assert!(!rfp_allowed(true, false, 3, 0, 500));
+        assert!(!rfp_allowed(false, true, 3, 0, NO_EVAL));
+        assert!(!rfp_allowed(false, true, 3, 0, 500));
+        assert!(!rfp_allowed(false, false, RFP_MAX_DEPTH + 1, 0, 500));
+        assert!(!rfp_allowed(false, false, 3, MATE_BOUND, 500));
+        assert!(!rfp_allowed(false, false, 3, -MATE_BOUND, 500));
+        assert!(!rfp_allowed(false, false, 3, MATE - 5, 500));
+        assert!(!rfp_allowed(false, false, 3, 0, NO_EVAL));
+        assert!(!rfp_allowed(false, false, 3, 0, MATE_BOUND));
+    }
+
+    fn stack_of(evals: &[i32]) -> Vec<Frame> {
+        evals
+            .iter()
+            .map(|&static_eval| Frame { static_eval })
+            .collect()
+    }
+
+    #[test]
+    fn improving_compares_with_two_or_four_plies_up() {
+        // Two plies up is known: higher is improving, equal or lower is not.
+        assert!(improving(&stack_of(&[NO_EVAL, 0, 10, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 20, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 30, 0, 20]), 4));
+        // Two plies up was in check: four plies up is used.
+        assert!(improving(&stack_of(&[10, 0, NO_EVAL, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[30, 0, NO_EVAL, 0, 20]), 4));
+        // Nothing to compare with, or in check now: not improving.
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, NO_EVAL, 0, 20]), 4));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 20]), 2));
+        assert!(!improving(&stack_of(&[NO_EVAL, 50]), 1));
+        assert!(!improving(&stack_of(&[NO_EVAL, 0, 10, 0, NO_EVAL]), 4));
+    }
+
+    /// Runs `negamax` at ply 1 on a fresh searcher; returns the score and the node count.
+    fn probe(fen: &str, depth: i32, alpha: i32, beta: i32) -> (i32, u64, i32) {
+        let mut searcher = Searcher::new(1);
+        let mut b = Board::from_fen(fen).unwrap();
+        let eval = searcher.evaluate(&b);
+        let stop = AtomicBool::new(false);
+        let score = searcher.negamax(&mut b, depth, 1, alpha, beta, &stop, true);
+        (score, searcher.nodes, eval)
+    }
+
+    #[test]
+    fn rfp_returns_the_static_eval_without_searching_children() {
+        // White is a queen up: far above a null window at 0.
+        let fen = "4k3/8/8/8/8/8/8/3QK3 w - - 0 1";
+        let (score, nodes, eval) = probe(fen, 2, -1, 0);
+        assert_eq!(nodes, 1);
+        assert_eq!(score, eval);
+        // A PV window or a mate bound: searched.
+        assert!(probe(fen, 2, -1, 1).1 > 1);
+        assert!(probe(fen, 2, -MATE + 10, -MATE + 11).1 > 1);
+        // Too deep for RFP (null move then searches children).
+        assert!(probe(fen, RFP_MAX_DEPTH + 1, -1, 0).1 > 1);
+        // In check (the black rook gives check): searched.
+        assert!(probe("4k3/8/8/8/8/8/8/3QK2r w - - 0 1", 2, -1000, -999).1 > 1);
     }
 
     #[test]
