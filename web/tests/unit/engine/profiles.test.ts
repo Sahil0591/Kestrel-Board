@@ -16,7 +16,7 @@ describe('engine profiles', () => {
     expect(PLAY_BOT_ENGINE).toBe('kestrel');
     expect(PLAY_EVALUATOR_ENGINE).toBe('kestrel');
     expect(ANALYSIS_ENGINE_DEFAULT).toBe('stockfish');
-    expect(ANALYSIS_DEPTH).toEqual({ stockfish: 14, kestrel: 10 });
+    expect(ANALYSIS_DEPTH).toEqual({ stockfish: 14, kestrel: 12 });
   });
 
   it('maps Stockfish levels to Skill Level and a rising movetime', () => {
