@@ -12,6 +12,7 @@ pub mod alphabeta;
 pub mod ordering;
 pub mod qsearch;
 pub mod see;
+pub mod time;
 pub mod tt;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::board::{Board, Color, Move};
 use crate::clock::now_ms;
 use crate::eval::{Evaluator, Hce};
+use time::TimeManager;
 use tt::Tt;
 
 /// Score of being mated right now; a mate in `n` plies scores `MATE - n`.
@@ -158,8 +160,10 @@ impl Limits {
             && self.nodes.is_none()
     }
 
-    /// Soft and hard time budgets in milliseconds for `side`: no new iteration starts after the
-    /// soft one, and the search aborts at the hard one. `None` means no time limit.
+    /// Soft and hard time budgets in milliseconds for `side`: the soft one is the base target
+    /// of the [`TimeManager`] (no new iteration starts after it; for a clock-based `go`, after
+    /// a share of it scaled by best-move stability), and the search aborts at the hard one.
+    /// `None` means no time limit.
     pub fn time_budget(&self, side: Color) -> Option<(f64, f64)> {
         if self.infinite {
             return None;
@@ -526,9 +530,8 @@ impl Searcher {
             result.score = if board.in_check() { -MATE } else { 0 };
             return result;
         }
-        let budget = limits.time_budget(board.side_to_move());
-        let hard = budget.map(|(_, h)| start + h);
-        let soft = budget.map(|(s, _)| start + s);
+        let mut time = TimeManager::new(limits, board.side_to_move(), start);
+        let hard = time.hard_deadline();
         let mut max_depth = limits.depth.unwrap_or((MAX_PLY - 1) as u32);
         if let Some(cap) = self.skill_depth_cap() {
             max_depth = max_depth.min(cap);
@@ -550,7 +553,7 @@ impl Searcher {
                     result.score = it.score;
                     result.depth = it.depth;
                     result.pv = it.pv;
-                    if soft.is_some_and(|s| now_ms() >= s) {
+                    if !time.iteration_done(it.best_move, it.score, now_ms()) {
                         break;
                     }
                 }
