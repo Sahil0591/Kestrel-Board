@@ -29,6 +29,7 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-04 | Aspiration windows | `2a69fa0` (12586598) | `ce8f8b8` (13101741) | [0, 10] | 7812 | 2773 / 2433 / 2606 | +7.4 +/- 6.0 | +9.6 +/- 7.7 | 2.98 | passed |
 | 2026-12-04 | Reverse futility pruning | `0de6a2e` (3603764) | `2a69fa0` (12586598) | [0, 10] | 496 | 214 / 158 / 124 | +63.8 +/- 24.1 | +82.8 +/- 30.6 | 2.95 | passed |
 | 2026-12-05 | Futility pruning | `1f3367a` (2802476) | `0de6a2e` (3603764) | [0, 10] | 1084 | 402 / 370 / 312 | +28.9 +/- 15.6 | +38.5 +/- 20.7 | 2.96 | passed |
+| 2026-12-05 | Late move pruning | `58b7de4` (1922147) | `1f3367a` (2802476) | [0, 10] | 968 | 380 / 301 / 287 | +33.5 +/- 17.2 | +42.9 +/- 21.9 | 2.97 | passed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
