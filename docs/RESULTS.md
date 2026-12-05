@@ -35,11 +35,14 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-05 | Capture history (history / 16, capped at 1024) | `04529b1` (1072766) | `3a35bbb` (899002) | [0, 10] | 3484 | 1132 / 1179 / 1173 | -4.1 +/- 9.0 | -5.3 +/- 11.5 | -2.96 | failed |
 | 2026-12-05 | Capture history variation (history / 4, capped at 4096) | `3d79e98` (1051924) | `3a35bbb` (899002) | [0, 10] | 1642 | 523 / 532 / 587 | -13.6 +/- 13.3 | -17.2 +/- 16.8 | -3.01 | rejected |
 | 2026-12-05 | Continuation history (one-ply and two-ply, with the LMR history adjustment) | `98ee630` (1064601) | `3a35bbb` (899002) | [0, 10] | 8100 | 2700 / 2709 / 2691 | +0.4 +/- 5.8 | +0.5 +/- 7.6 | -3.02 | failed |
+| 2026-12-05 | Continuation history variation (ordering only, no LMR history adjustment) | `6eb7d74` (1010470) | `3a35bbb` (899002) | [0, 10] | 2256 | 717 / 766 / 773 | -8.6 +/- 11.4 | -10.9 +/- 14.3 | -2.96 | rejected |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
 Review fix 5 bundled three changes; clearing the killers at the start of each search is the one that touches every move, so its variation keeps only the two fifty-move fixes (`3c93b2e`), and the upgrades were rebuilt on top of that variation. The variation failed too, so fix 5 is rejected: its bench speed was about 3% lower than fix 3's (7.03 against 7.27 million nodes per second, same node count), more than two rare-case fixes are worth at this time control. The upgrades were rebuilt once more, directly on fix 3.
 
 Capture history failed with its history term too small to change which victim is taken first, and its variation, four times stronger, did worse, so it is rejected; continuation history, time management and singular extensions were rebuilt on history gravity without it.
+
+Continuation history gained nothing with the history-adjusted late move reductions (+0.4 Elo in 8100 games), and its variation, which kept only the move ordering term, did worse, so it is rejected; time management and singular extensions were rebuilt on history gravity again, with neither capture nor continuation history.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
