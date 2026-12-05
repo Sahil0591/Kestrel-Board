@@ -36,6 +36,7 @@ The v2 estimate comes from the 2100 match, the closest one: lopsided scores like
 | 2026-12-05 | Capture history variation (history / 4, capped at 4096) | `3d79e98` (1051924) | `3a35bbb` (899002) | [0, 10] | 1642 | 523 / 532 / 587 | -13.6 +/- 13.3 | -17.2 +/- 16.8 | -3.01 | rejected |
 | 2026-12-05 | Continuation history (one-ply and two-ply, with the LMR history adjustment) | `98ee630` (1064601) | `3a35bbb` (899002) | [0, 10] | 8100 | 2700 / 2709 / 2691 | +0.4 +/- 5.8 | +0.5 +/- 7.6 | -3.02 | failed |
 | 2026-12-05 | Continuation history variation (ordering only, no LMR history adjustment) | `6eb7d74` (1010470) | `3a35bbb` (899002) | [0, 10] | 2256 | 717 / 766 / 773 | -8.6 +/- 11.4 | -10.9 +/- 14.3 | -2.96 | rejected |
+| 2026-12-05 | Time management (stability and score-drop scaling, no new iteration after half the target) | `f5dfe6b` (899002) | `3a35bbb` (899002) | [0, 10] | 656 | 181 / 221 / 254 | -38.8 +/- 20.8 | -50.1 +/- 26.6 | -2.95 | failed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
