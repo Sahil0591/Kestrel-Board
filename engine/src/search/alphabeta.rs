@@ -1,5 +1,6 @@
 //! Negamax alpha-beta with principal variation search, check extension, mate distance pruning,
-//! reverse futility pruning, null-move pruning, late move reductions and draw detection
+//! reverse futility pruning, null-move pruning, futility pruning, late move reductions and draw
+//! detection
 //! (repetition, fifty-move rule, insufficient material).
 
 use std::sync::atomic::AtomicBool;
@@ -244,12 +245,30 @@ impl Searcher {
         let mut best_move = Move::NULL;
         let mut quiets_tried: [Move; 64] = [Move::NULL; 64];
         let mut quiet_count = 0;
+        // Futility pruning: the node-level conditions once, the margin test per move below.
+        let futility_value = if fp_allowed(pv_node, in_check, depth, alpha, beta, static_eval) {
+            Some(static_eval + fp_margin(depth, improving))
+        } else {
+            None
+        };
 
         while let Some(mv) = ordered.next(&mut list) {
             let index = ordered.count() - 1;
             let quiet = !mv.is_capture() && !mv.is_promotion();
             b.make_move(mv);
             let gives_check = b.in_check();
+            if let Some(fv) = futility_value {
+                if fv <= alpha && fp_move_prunable(index, quiet, gives_check) {
+                    b.unmake_move();
+                    // The skipped move is assumed to score at most `fv` (<= alpha), so `best` is
+                    // raised to it: a fail-low result then stays an honest upper bound for the
+                    // skipped moves too, instead of the possibly much lower score of the moves
+                    // that were searched. It is not a searched move: no `best_move`, no PV and
+                    // no entry in `quiets_tried` (no history penalty).
+                    best = best.max(fv);
+                    continue;
+                }
+            }
             let new_depth = depth - 1;
             let score = if index == 0 {
                 -self.negamax(b, new_depth, ply + 1, -beta, -alpha, stop, true)
@@ -367,6 +386,45 @@ fn rfp_allowed(pv_node: bool, in_check: bool, depth: i32, beta: i32, static_eval
         && static_eval.abs() < MATE_BOUND
 }
 
+/// Deepest remaining depth at which futility pruning is tried.
+const FP_MAX_DEPTH: i32 = 5;
+/// Futility margin at depth 0, in cp.
+const FP_MARGIN_BASE: i32 = 90;
+/// Futility margin per ply of remaining depth, in cp.
+const FP_MARGIN_PER_PLY: i32 = 90;
+
+/// Futility margin: grows with depth, one ply more when the position is improving (an improving
+/// eval is trusted less to stay below alpha).
+fn fp_margin(depth: i32, improving: bool) -> i32 {
+    FP_MARGIN_BASE + FP_MARGIN_PER_PLY * (depth + improving as i32)
+}
+
+/// Whether futility pruning may be tried at a node (the per-move test and the margin test come
+/// after): not at PV nodes, not in check, only near the horizon, and never against a mate bound
+/// or with a mate-like static eval.
+fn fp_allowed(
+    pv_node: bool,
+    in_check: bool,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    static_eval: i32,
+) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= FP_MAX_DEPTH
+        && alpha.abs() < MATE_BOUND
+        && beta.abs() < MATE_BOUND
+        && static_eval != NO_EVAL
+        && static_eval.abs() < MATE_BOUND
+}
+
+/// Whether a move may be skipped by futility pruning: never the first move (so every node
+/// searches at least one move), never a capture or promotion, never a move that gives check.
+fn fp_move_prunable(index: usize, quiet: bool, gives_check: bool) -> bool {
+    index > 0 && quiet && !gives_check
+}
+
 /// Whether the static eval at `ply` is higher than at `ply - 2` (the same side's previous
 /// node). When `ply - 2` was in check, `ply - 4` is used; with no eval to compare, `false`.
 fn improving(stack: &[Frame], ply: usize) -> bool {
@@ -437,6 +495,57 @@ mod tests {
         assert!(!rfp_allowed(false, false, 3, MATE - 5, 500));
         assert!(!rfp_allowed(false, false, 3, 0, NO_EVAL));
         assert!(!rfp_allowed(false, false, 3, 0, MATE_BOUND));
+    }
+
+    #[test]
+    fn fp_margin_grows_with_depth_and_when_improving() {
+        assert_eq!(fp_margin(1, false), 180);
+        assert_eq!(fp_margin(1, true), 270);
+        assert_eq!(fp_margin(2, false), 270);
+        assert_eq!(fp_margin(5, false), 540);
+        assert_eq!(fp_margin(5, true), 630);
+    }
+
+    #[test]
+    fn fp_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(fp_allowed(false, false, 1, -1, 0, -500));
+        assert!(fp_allowed(false, false, FP_MAX_DEPTH, 299, 300, -500));
+        assert!(!fp_allowed(true, false, 3, -1, 1, -500));
+        assert!(!fp_allowed(false, true, 3, -1, 0, NO_EVAL));
+        assert!(!fp_allowed(false, true, 3, -1, 0, -500));
+        assert!(!fp_allowed(false, false, FP_MAX_DEPTH + 1, -1, 0, -500));
+        let m = MATE_BOUND;
+        assert!(!fp_allowed(false, false, 3, m, m + 1, -500));
+        assert!(!fp_allowed(false, false, 3, -m - 1, -m, -500));
+        assert!(!fp_allowed(false, false, 3, MATE - 6, MATE - 5, -500));
+        assert!(!fp_allowed(false, false, 3, -1, 0, NO_EVAL));
+        assert!(!fp_allowed(false, false, 3, -1, 0, -MATE_BOUND));
+    }
+
+    #[test]
+    fn fp_never_prunes_the_first_move_captures_promotions_or_checks() {
+        assert!(fp_move_prunable(1, true, false));
+        assert!(fp_move_prunable(20, true, false));
+        assert!(!fp_move_prunable(0, true, false));
+        // `quiet` is false for captures and promotions.
+        assert!(!fp_move_prunable(5, false, false));
+        assert!(!fp_move_prunable(5, true, true));
+    }
+
+    #[test]
+    fn fp_prunes_quiets_and_keeps_a_valid_upper_bound() {
+        // Black is a queen down; a null window far above the static eval at depth 1. Quiet
+        // moves after the first are skipped, so fewer nodes than without pruning are searched,
+        // and the fail-low score stays at or below alpha.
+        let fen = "3qk3/8/8/8/8/8/8/QQ3K2 b - - 0 1";
+        assert!(!Board::from_fen(fen).unwrap().in_check());
+        let (_, _, eval) = probe(fen, 1, 0, 1);
+        let alpha = eval + fp_margin(1, false) + 50;
+        let (score, nodes, _) = probe(fen, 1, alpha, alpha + 1);
+        assert!(score <= alpha);
+        // The same depth with a PV window (no futility pruning) searches more nodes.
+        let (_, pv_nodes, _) = probe(fen, 1, alpha - 1, alpha + 1);
+        assert!(nodes < pv_nodes, "{nodes} vs {pv_nodes}");
     }
 
     fn stack_of(evals: &[i32]) -> Vec<Frame> {
