@@ -15,8 +15,32 @@ const KILLER_2: i32 = 899_000;
 /// Base score of a losing capture: below every quiet move, above underpromotions.
 const BAD_CAPTURE_BASE: i32 = -500_000;
 /// Lowest score a quiet move gets, so its history never sinks below the losing captures.
+/// History gravity already keeps history above it; the clamp is a safety net.
 const QUIET_FLOOR: i32 = BAD_CAPTURE_BASE + 1_000;
 const UNDERPROMOTION: i32 = -1_000_000;
+
+/// Bound of every history entry: [`history_update`] keeps it in `[-HISTORY_MAX, HISTORY_MAX]`.
+pub(crate) const HISTORY_MAX: i32 = 16_384;
+
+// The whole history range sits strictly between the losing captures and the killers.
+const _: () = assert!(HISTORY_MAX < KILLER_2 && -HISTORY_MAX > QUIET_FLOOR);
+
+/// History bonus (and penalty) for a quiet beta cutoff at `depth`: linear in depth, capped.
+pub(crate) fn history_bonus(depth: i32) -> i32 {
+    (150 * depth).clamp(0, 1_500)
+}
+
+/// History gravity: moves `entry` towards `HISTORY_MAX` (positive `bonus`) or `-HISTORY_MAX`
+/// (negative `bonus`, a penalty) by `bonus - entry * |bonus| / HISTORY_MAX`, so the step
+/// shrinks as the entry nears the bound and the entry never leaves
+/// `[-HISTORY_MAX, HISTORY_MAX]` (for `|bonus| <= HISTORY_MAX`). Computed in `i64`.
+pub(crate) fn history_update(entry: &mut i32, bonus: i32) {
+    let max = i64::from(HISTORY_MAX);
+    let bonus = i64::from(bonus.clamp(-HISTORY_MAX, HISTORY_MAX));
+    let h = i64::from(*entry);
+    let next = h + bonus - h * bonus.abs() / max;
+    *entry = next.clamp(-max, max) as i32;
+}
 
 /// MVV-LVA score of a capture: victims dominate, the cheapest attacker breaks ties.
 pub fn mvv_lva(victim: PieceType, attacker: PieceType) -> i32 {
@@ -173,5 +197,69 @@ mod tests {
         assert_eq!(ordered.next(&mut list).unwrap().to_uci(), "d1d5");
         assert!(!ordered.last_is_bad_capture());
         assert_eq!(ordered.next(&mut list).unwrap().to_uci(), "e1f1");
+    }
+
+    #[test]
+    fn history_gravity_stays_bounded_and_moves_towards_the_bonus() {
+        let mut h = 0;
+        let mut prev = h;
+        for _ in 0..10_000 {
+            history_update(&mut h, history_bonus(20));
+            assert!(h >= prev && h <= HISTORY_MAX);
+            prev = h;
+        }
+        assert!(h > HISTORY_MAX - 20, "converges towards the bound: {h}");
+        // A penalty after many bonuses lowers the value.
+        history_update(&mut h, -history_bonus(3));
+        assert!(h < prev);
+        let mut h = 0;
+        for _ in 0..10_000 {
+            history_update(&mut h, -history_bonus(20));
+            assert!(h >= -HISTORY_MAX);
+        }
+        assert!(h < -HISTORY_MAX + 20, "converges towards the bound: {h}");
+        // A bonus pulls a low entry up a lot, a high entry only a little.
+        let (mut low, mut high) = (-HISTORY_MAX, HISTORY_MAX - 1);
+        history_update(&mut low, 1_500);
+        history_update(&mut high, 1_500);
+        assert_eq!(low, -HISTORY_MAX + 3_000);
+        assert!(high <= HISTORY_MAX);
+        // Extremes of the input stay bounded.
+        for start in [-HISTORY_MAX, 0, HISTORY_MAX] {
+            for bonus in [-HISTORY_MAX, -1, 1, HISTORY_MAX] {
+                let mut e = start;
+                history_update(&mut e, bonus);
+                assert!((-HISTORY_MAX..=HISTORY_MAX).contains(&e));
+            }
+        }
+        assert_eq!(history_bonus(1), 150);
+        assert_eq!(history_bonus(10), 1_500);
+        assert_eq!(history_bonus(40), 1_500);
+    }
+
+    #[test]
+    fn history_extremes_stay_between_losing_captures_and_killers() {
+        // Rxd5 loses the rook (SEE -400). Kf1 is the killer; Kd2 has the highest possible
+        // history, every other quiet move the lowest.
+        let board = Board::from_fen("4k3/8/2p5/3p4/8/8/8/3RK3 w - - 0 1").unwrap();
+        let mut list = MoveList::new();
+        generate_legal(&board, &mut list);
+        let killers = [board.parse_uci_move("e1f1").unwrap(), Move::NULL];
+        let mut history = [[-HISTORY_MAX; 64]; 64];
+        let top = board.parse_uci_move("e1d2").unwrap();
+        history[top.from().index()][top.to().index()] = HISTORY_MAX;
+        let mut ordered =
+            OrderedMoves::new(&board, &list, Move::NULL, Some(&killers), Some(&history));
+        let mut order = Vec::new();
+        let mut bad = Vec::new();
+        while let Some(mv) = ordered.next(&mut list) {
+            order.push(mv.to_uci());
+            bad.push(ordered.last_is_bad_capture());
+        }
+        assert_eq!(order[..2], ["e1f1", "e1d2"]);
+        assert_eq!(order.last().unwrap(), "d1d5");
+        // Only the losing capture is classed as one, even at -HISTORY_MAX.
+        assert_eq!(bad.iter().filter(|&&b| b).count(), 1);
+        assert!(bad.last().unwrap());
     }
 }

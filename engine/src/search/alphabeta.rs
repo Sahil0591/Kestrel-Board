@@ -5,7 +5,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use super::ordering::OrderedMoves;
+use super::ordering::{history_bonus, history_update, OrderedMoves};
 use super::see::see_ge;
 use super::tt::Bound;
 use super::{skill_offset, Frame, Searcher, INF, MATE, MATE_BOUND, MAX_PLY, NO_EVAL};
@@ -384,25 +384,19 @@ impl Searcher {
     }
 
     /// Killer and history update after a quiet move caused a beta cutoff; quiet moves tried
-    /// before it are penalised.
+    /// before it are penalised. History uses gravity, so every entry stays within
+    /// `[-HISTORY_MAX, HISTORY_MAX]` without halving.
     fn reward_quiet(&mut self, side: usize, ply: usize, mv: Move, depth: i32, failed: &[Move]) {
         let k = &mut self.killers[ply];
         if k[0] != mv {
             k[1] = k[0];
             k[0] = mv;
         }
-        let bonus = (depth * depth).min(400);
+        let bonus = history_bonus(depth);
         let h = &mut self.history[side];
-        h[mv.from().index()][mv.to().index()] += bonus;
+        history_update(&mut h[mv.from().index()][mv.to().index()], bonus);
         for m in failed {
-            h[m.from().index()][m.to().index()] -= bonus;
-        }
-        if h[mv.from().index()][mv.to().index()].abs() > 100_000 {
-            for row in h.iter_mut() {
-                for v in row.iter_mut() {
-                    *v /= 2;
-                }
-            }
+            history_update(&mut h[m.from().index()][m.to().index()], -bonus);
         }
     }
 }
@@ -565,6 +559,24 @@ fn lmr_reduction(depth: i32, index: usize, reducible: bool, killer: bool) -> i32
 mod tests {
     use super::*;
     use crate::board::Square;
+
+    #[test]
+    fn reward_quiet_raises_the_cutoff_move_and_lowers_the_tried_ones() {
+        use super::super::ordering::HISTORY_MAX;
+        let board = Board::startpos();
+        let cut = board.parse_uci_move("g1f3").unwrap();
+        let tried = board.parse_uci_move("a2a3").unwrap();
+        let mut s = Searcher::new(1);
+        for _ in 0..1_000 {
+            s.reward_quiet(0, 0, cut, 30, &[tried]);
+        }
+        let h = |s: &Searcher, m: Move| s.history[0][m.from().index()][m.to().index()];
+        assert!(h(&s, cut) > 0 && h(&s, cut) <= HISTORY_MAX);
+        assert!(h(&s, tried) < 0 && h(&s, tried) >= -HISTORY_MAX);
+        assert_eq!(s.killers[0][0], cut);
+        // The other side's table is untouched.
+        assert!(s.history[1].iter().flatten().all(|&v| v == 0));
+    }
 
     #[test]
     fn lmr_never_reduces_killer_moves() {
