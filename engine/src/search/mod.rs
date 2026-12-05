@@ -49,12 +49,17 @@ pub(crate) const NO_EVAL: i32 = i32::MIN;
 pub(crate) struct Frame {
     /// Static eval of the node, [`NO_EVAL`] when in check.
     pub(crate) static_eval: i32,
+    /// Move excluded from the node at this ply: the TT move while its singular extension
+    /// verification search runs (a second `negamax` call at the same ply), [`Move::NULL`]
+    /// otherwise. Set and cleared by the node that runs the verification.
+    pub(crate) excluded: Move,
 }
 
 impl Frame {
-    /// An entry without a static eval.
+    /// An entry without a static eval and without an excluded move.
     pub(crate) const EMPTY: Frame = Frame {
         static_eval: NO_EVAL,
+        excluded: Move::NULL,
     };
 }
 
@@ -322,6 +327,9 @@ pub struct Searcher {
     pub(crate) researches: u64,
     /// Root window of the last attempt of the last completed iteration.
     pub(crate) last_window: AspirationWindow,
+    /// Depth of the running root search (set by `search_root`): bounds the plies at which
+    /// singular extensions are tried, against extension explosions.
+    pub(crate) root_depth: i32,
 }
 
 impl Default for Searcher {
@@ -359,6 +367,7 @@ impl Searcher {
             prev_score: None,
             researches: 0,
             last_window: AspirationWindow::FULL,
+            root_depth: 0,
         }
     }
 

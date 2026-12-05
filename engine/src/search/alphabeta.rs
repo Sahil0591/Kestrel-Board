@@ -1,13 +1,13 @@
 //! Negamax alpha-beta with principal variation search, check extension, mate distance pruning,
 //! reverse futility pruning, null-move pruning, futility pruning, late move pruning, static
-//! exchange (SEE) pruning, late move reductions and draw detection (repetition, fifty-move rule,
-//! insufficient material).
+//! exchange (SEE) pruning, singular extensions, late move reductions and draw detection
+//! (repetition, fifty-move rule, insufficient material).
 
 use std::sync::atomic::AtomicBool;
 
 use super::ordering::{history_bonus, history_update, OrderedMoves};
 use super::see::see_ge;
-use super::tt::Bound;
+use super::tt::{Bound, Entry};
 use super::{skill_offset, Frame, Searcher, INF, MATE, MATE_BOUND, MAX_PLY, NO_EVAL};
 use crate::board::{Board, Move, PieceType};
 use crate::movegen::{generate_legal, MoveList};
@@ -44,6 +44,7 @@ impl Searcher {
             return None;
         }
         self.pv_len[0] = 0;
+        self.root_depth = depth;
         // The root has no static eval: `improving` at ply 2 never compares against it.
         self.stack[0] = Frame::EMPTY;
         let noise = self.skill_noise();
@@ -143,6 +144,10 @@ impl Searcher {
     }
 
     /// Negamax alpha-beta. Returns the score from the side to move's point of view.
+    ///
+    /// When `stack[ply].excluded` holds a move, this call is the singular extension
+    /// verification search of the node at `ply`: that move is skipped, and the TT cutoff, the
+    /// TT store, reverse futility pruning, null move and a nested singular test are left out.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn negamax(
         &mut self,
@@ -155,6 +160,8 @@ impl Searcher {
         allow_null: bool,
     ) -> i32 {
         self.pv_len[ply] = ply;
+        let excluded = self.stack[ply].excluded;
+        let excluding = !excluded.is_null();
         if self.should_stop(stop) {
             return 0;
         }
@@ -171,7 +178,9 @@ impl Searcher {
         }
 
         let in_check = b.in_check();
-        if in_check {
+        // A verification search gets its depth from a node whose depth already holds the check
+        // extension: it is not added twice.
+        if in_check && !excluding {
             depth += 1;
         }
         if depth <= 0 {
@@ -186,8 +195,14 @@ impl Searcher {
         let pv_node = beta - alpha > 1;
         let hash = b.hash();
         let entry = self.tt.probe(hash, ply);
-        let tt_move = entry.map_or(Move::NULL, |e| e.mv);
-        if let Some(e) = entry {
+        // In a verification search the TT entry describes the node with every move, the
+        // excluded TT move included: neither its move nor its bound applies here.
+        let tt_move = if excluding {
+            Move::NULL
+        } else {
+            entry.map_or(Move::NULL, |e| e.mv)
+        };
+        if let (Some(e), false) = (entry, excluding) {
             if !pv_node && e.depth >= depth {
                 let cut = match e.bound {
                     Bound::Exact => true,
@@ -203,18 +218,29 @@ impl Searcher {
         // Static eval, once per node (none in check), and the per-ply stack entry. It is written
         // before any child is searched, so no stale value from another branch is read below.
         let static_eval = if in_check { NO_EVAL } else { self.evaluate(b) };
-        self.stack[ply] = Frame { static_eval };
+        // `excluded` is kept: the verification search writes the same frame as its node.
+        self.stack[ply] = Frame {
+            static_eval,
+            excluded,
+        };
         let improving = improving(&self.stack, ply);
 
         // Reverse futility pruning: near the horizon, a static eval far above beta is trusted.
-        if rfp_allowed(pv_node, in_check, depth, beta, static_eval)
+        if !excluding
+            && rfp_allowed(pv_node, in_check, depth, beta, static_eval)
             && static_eval - rfp_margin(depth, improving) >= beta
         {
             return static_eval;
         }
 
         // Null-move pruning: if passing still fails high, the position is good enough.
-        if allow_null && !pv_node && !in_check && depth >= 3 && beta.abs() < MATE_BOUND {
+        if allow_null
+            && !excluding
+            && !pv_node
+            && !in_check
+            && depth >= 3
+            && beta.abs() < MATE_BOUND
+        {
             let us = b.side_to_move();
             let non_pawn = b.colors(us) & !(b.pieces(PieceType::Pawn) | b.pieces(PieceType::King));
             if non_pawn.any() && static_eval >= beta {
@@ -235,6 +261,29 @@ impl Searcher {
         generate_legal(b, &mut list);
         if list.is_empty() {
             return if in_check { -MATE + ply as i32 } else { 0 };
+        }
+
+        // Singular extensions: when the TT move scored well enough, search every other move at
+        // about half the depth against a window below that score. If none reaches it, the TT
+        // move is singular and is searched one ply deeper.
+        let mut singular_move = Move::NULL;
+        if singular_candidate(ply, depth, self.root_depth, excluding, entry.as_ref())
+            && list.contains(tt_move)
+        {
+            let tt_score = entry.map_or(0, |e| e.score);
+            let s_beta = tt_score - SE_MARGIN * depth;
+            let s_depth = (depth - 1) / 2;
+            self.stack[ply].excluded = tt_move;
+            let score = self.negamax(b, s_depth, ply, s_beta - 1, s_beta, stop, false);
+            self.stack[ply].excluded = Move::NULL;
+            if self.aborted {
+                return 0;
+            }
+            // The verification search wrote this ply's PV; the move loop rebuilds it.
+            self.pv_len[ply] = ply;
+            if score < s_beta {
+                singular_move = tt_move;
+            }
         }
 
         let side = b.side_to_move().index();
@@ -265,9 +314,18 @@ impl Searcher {
         let mut skip_quiets = false;
         // SEE pruning: the node-level conditions once, the exchange test per move below.
         let see_allowed = see_prune_allowed(pv_node, in_check, depth, alpha, beta);
+        // Futility, late move and SEE pruning stay on in a verification search: a skipped move
+        // only raises `best` to at most alpha (`s_beta - 1`), so it never makes a move look
+        // as good as the TT move, which is what the search asks.
+        let mut excluded_seen = false;
 
         while let Some(mv) = ordered.next(&mut list) {
-            let index = ordered.count() - 1;
+            if mv == excluded {
+                excluded_seen = true;
+                continue;
+            }
+            // Index among the moves this node searches (the excluded move does not count).
+            let index = ordered.count() - 1 - usize::from(excluded_seen);
             let quiet = !mv.is_capture() && !mv.is_promotion();
             let killer = killers.contains(&mv);
             // The exchange test needs the position before the move; whether the move gives check
@@ -311,7 +369,7 @@ impl Searcher {
                     continue;
                 }
             }
-            let new_depth = depth - 1;
+            let new_depth = depth - 1 + i32::from(mv == singular_move);
             let score = if index == 0 {
                 -self.negamax(b, new_depth, ply + 1, -beta, -alpha, stop, true)
             } else {
@@ -365,6 +423,15 @@ impl Searcher {
             }
         }
 
+        // A verification search stores nothing. Its score is a bound for the node without its
+        // TT move, so storing it under the node's key would overwrite the real entry (the one
+        // the singular test just read) with a bound that is wrong for the full node. A key
+        // adjusted by the excluded move would keep it apart, but such an entry only helps a
+        // later verification search of the same node at the same depth, which is rare at
+        // depth 8 and up; skipping the store is the simplest safe choice.
+        if excluding {
+            return best;
+        }
         let bound = if best >= beta {
             Bound::Lower
         } else if best > original_alpha {
@@ -401,6 +468,39 @@ impl Searcher {
     }
 }
 
+/// Shallowest remaining depth at which singular extensions are tried.
+const SE_DEPTH: i32 = 8;
+/// The TT entry must come from a search at least `depth - SE_TT_DEPTH_MARGIN` deep.
+const SE_TT_DEPTH_MARGIN: i32 = 3;
+/// The verification window lies `SE_MARGIN * depth` cp below the TT score.
+const SE_MARGIN: i32 = 2;
+
+/// Whether the node at `ply` with remaining `depth` may test its TT move for singularity: not
+/// at the root, not inside a verification search (`excluding`), from depth [`SE_DEPTH`], with
+/// a TT move whose entry is a lower bound or exact, searched at least
+/// `depth - SE_TT_DEPTH_MARGIN` deep and not a mate score, and only at plies below twice the
+/// root depth, so that stacked extensions cannot run away. (Whether the TT move is legal here
+/// is checked by the caller.)
+fn singular_candidate(
+    ply: usize,
+    depth: i32,
+    root_depth: i32,
+    excluding: bool,
+    entry: Option<&Entry>,
+) -> bool {
+    let Some(e) = entry else {
+        return false;
+    };
+    ply > 0
+        && !excluding
+        && depth >= SE_DEPTH
+        && (ply as i32) < 2 * root_depth
+        && !e.mv.is_null()
+        && e.depth >= depth - SE_TT_DEPTH_MARGIN
+        && matches!(e.bound, Bound::Lower | Bound::Exact)
+        && e.score.abs() < MATE_BOUND
+}
+
 /// Deepest remaining depth at which reverse futility pruning is tried.
 const RFP_MAX_DEPTH: i32 = 6;
 /// Reverse futility margin per ply of remaining depth, in cp.
@@ -413,8 +513,8 @@ fn rfp_margin(depth: i32, improving: bool) -> i32 {
 
 /// Whether reverse futility pruning may be tried at a node (the margin test comes after): not
 /// at PV nodes, not in check, only near the horizon, and never against a mate bound or with a
-/// mate-like static eval. (A singular extension's excluded search must skip it too, once there
-/// is one.)
+/// mate-like static eval. A singular extension's verification search skips it (checked by the
+/// caller).
 fn rfp_allowed(pv_node: bool, in_check: bool, depth: i32, beta: i32, static_eval: i32) -> bool {
     !pv_node
         && !in_check
@@ -757,7 +857,10 @@ mod tests {
     fn stack_of(evals: &[i32]) -> Vec<Frame> {
         evals
             .iter()
-            .map(|&static_eval| Frame { static_eval })
+            .map(|&static_eval| Frame {
+                static_eval,
+                excluded: Move::NULL,
+            })
             .collect()
     }
 
@@ -823,5 +926,120 @@ mod tests {
             e.mv, marker,
             "an upper-bound store must not replace the TT move"
         );
+    }
+
+    fn se_entry(mv: Move, score: i32, depth: i32, bound: Bound) -> Entry {
+        Entry {
+            mv,
+            score,
+            depth,
+            bound,
+        }
+    }
+
+    #[test]
+    fn singular_candidate_needs_depth_a_good_tt_entry_and_a_normal_node() {
+        let mv = Move::new(Square::E2, Square::E4, Move::QUIET);
+        let e = se_entry(mv, 50, SE_DEPTH, Bound::Lower);
+        let ok = singular_candidate;
+        assert!(ok(3, SE_DEPTH, 10, false, Some(&e)));
+        let exact = se_entry(mv, 50, SE_DEPTH, Bound::Exact);
+        assert!(ok(3, SE_DEPTH, 10, false, Some(&exact)));
+        // Depth.
+        assert!(!ok(3, SE_DEPTH - 1, 10, false, Some(&e)));
+        // The root never tests.
+        assert!(!ok(0, SE_DEPTH, 10, false, Some(&e)));
+        // No entry, or an entry without a move.
+        assert!(!ok(3, SE_DEPTH, 10, false, None));
+        let no_move = se_entry(Move::NULL, 50, SE_DEPTH, Bound::Lower);
+        assert!(!ok(3, SE_DEPTH, 10, false, Some(&no_move)));
+        // TT depth: at least depth - 3.
+        let d = SE_DEPTH + 4;
+        let shallow_ok = se_entry(mv, 50, d - SE_TT_DEPTH_MARGIN, Bound::Lower);
+        let shallow = se_entry(mv, 50, d - SE_TT_DEPTH_MARGIN - 1, Bound::Lower);
+        assert!(ok(3, d, 10, false, Some(&shallow_ok)));
+        assert!(!ok(3, d, 10, false, Some(&shallow)));
+        // An upper bound says nothing about how good the TT move is.
+        let upper = se_entry(mv, 50, SE_DEPTH, Bound::Upper);
+        assert!(!ok(3, SE_DEPTH, 10, false, Some(&upper)));
+        // Mate scores either way.
+        for score in [MATE_BOUND, -MATE_BOUND, MATE - 7, -MATE + 7] {
+            let mate = se_entry(mv, score, SE_DEPTH, Bound::Lower);
+            assert!(!ok(3, SE_DEPTH, 10, false, Some(&mate)));
+        }
+        // Already a verification search.
+        assert!(!ok(3, SE_DEPTH, 10, true, Some(&e)));
+        // Ply guard: below twice the root depth only.
+        assert!(ok(19, SE_DEPTH, 10, false, Some(&e)));
+        assert!(!ok(20, SE_DEPTH, 10, false, Some(&e)));
+        assert!(!ok(3, SE_DEPTH, 0, false, Some(&e)));
+    }
+
+    /// White to move can take a hanging queen with the rook (Rxd5); every other move is far
+    /// worse.
+    const HANGING_QUEEN: &str = "4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1";
+
+    #[test]
+    fn verification_search_skips_the_excluded_move_and_stores_nothing() {
+        let mut b = Board::from_fen(HANGING_QUEEN).unwrap();
+        let take = b.parse_uci_move("d1d5").unwrap();
+        let hash = b.hash();
+        let stop = AtomicBool::new(false);
+        // A normal search picks the capture.
+        let mut s = Searcher::new(1);
+        s.negamax(&mut b, 4, 1, -INF, INF, &stop, true);
+        assert_eq!(s.pv_table[1][1], take);
+        // A verification search with the capture excluded, a wide window so the PV is written.
+        let mut s = Searcher::new(1);
+        s.tt.store(hash, take, 900, 4, Bound::Lower, 1);
+        let before = s.tt.probe(hash, 1).unwrap();
+        s.stack[1].excluded = take;
+        let score = s.negamax(&mut b, 4, 1, -INF, INF, &stop, true);
+        assert!(
+            score < 500,
+            "without the capture white is not a queen up: {score}"
+        );
+        assert!(s.pv_len[1] > 1);
+        assert_ne!(s.pv_table[1][1], take);
+        assert_eq!(
+            s.stack[1].excluded, take,
+            "the frame keeps the excluded move"
+        );
+        // The node's entry is untouched.
+        let entry = |s: &Searcher| {
+            let e = s.tt.probe(hash, 1).unwrap();
+            (e.mv, e.score, e.depth, e.bound)
+        };
+        let before = (before.mv, before.score, before.depth, before.bound);
+        assert_eq!(entry(&s), before);
+        // The same with a null window (no PV, but pruning and cutoffs are tried).
+        let score = s.negamax(&mut b, 4, 1, -1, 0, &stop, true);
+        assert!(score < 900);
+        assert_eq!(entry(&s), before);
+    }
+
+    #[test]
+    fn singular_test_runs_extends_and_clears_the_excluded_move() {
+        // Deep enough for the singular test, with a TT entry for the capture: it is the only
+        // good move, so the verification search fails low and the capture is extended.
+        let mut b = Board::from_fen(HANGING_QUEEN).unwrap();
+        let take = b.parse_uci_move("d1d5").unwrap();
+        let hash = b.hash();
+        let stop = AtomicBool::new(false);
+        let run = |root_depth: i32, b: &mut Board| {
+            let mut s = Searcher::new(1);
+            s.root_depth = root_depth;
+            s.tt.store(hash, take, 900, SE_DEPTH, Bound::Lower, 1);
+            s.negamax(b, SE_DEPTH, 1, -INF, INF, &stop, true);
+            s
+        };
+        // Root depth 0: the ply guard stops the singular test.
+        let plain = run(0, &mut b);
+        let s = run(SE_DEPTH, &mut b);
+        assert_eq!(s.pv_table[1][1], take);
+        assert_eq!(plain.pv_table[1][1], take);
+        assert!(s.stack[1].excluded.is_null());
+        // The verification search and the extension cost extra nodes.
+        assert!(s.nodes > plain.nodes, "{} vs {}", s.nodes, plain.nodes);
     }
 }
