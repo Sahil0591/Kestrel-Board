@@ -11,20 +11,29 @@ use crate::board::{Board, Move, PieceType};
 use crate::movegen::{generate_legal, MoveList};
 
 impl Searcher {
-    /// Searches the root position to `depth`. Returns the best move and its score, or `None` if
-    /// there are no legal moves. On abort the returned values are meaningless (`self.aborted`).
+    /// Searches the root position to `depth` inside the window `(alpha, beta)` (fail-soft).
+    /// Returns the best move and its score, or `None` if there are no legal moves. A score
+    /// `<= alpha` is an upper bound (fail low: the move means nothing), a score `>= beta` a lower
+    /// bound (fail high: the move loop stops there); only a score strictly inside the window is
+    /// exact. On abort the returned values are meaningless (`self.aborted`).
     ///
-    /// At skill levels with noise every root move is searched with a full window, so each gets
-    /// an exact score; the move with the best score plus its deterministic offset is chosen and
-    /// its real score is returned.
+    /// At skill levels with noise the caller passes the full window and every root move is
+    /// searched with it, so each gets an exact score; the move with the best score plus its
+    /// deterministic offset is chosen and its real score is returned.
     ///
-    /// The previous iteration's best move is searched first, whatever the TT slot of the root
-    /// holds. A later move that beats it with a completed full-window search is recorded in
-    /// `root_proven`, so an aborted iteration can still play it (see [`choose_after_abort`](super::choose_after_abort)).
+    /// `lead` (when legal) is searched first, whatever the TT slot of the root holds: the
+    /// previous iteration's best move, or the move that failed high in an earlier attempt at
+    /// this depth. A later move that beats every move before it with a completed full-window
+    /// re-search is recorded in `root_proven`, so an aborted iteration can still play it (see
+    /// [`choose_after_abort`](super::choose_after_abort)). `root_first` and `root_proven` are
+    /// kept across the aspiration re-searches of one iteration: `root_first` is the first move
+    /// of the first attempt, and every proof stays a proof against it.
     pub(crate) fn search_root(
         &mut self,
         b: &mut Board,
         depth: i32,
+        window: (i32, i32),
+        lead: Option<Move>,
         stop: &AtomicBool,
     ) -> Option<(Move, i32)> {
         let mut list = MoveList::new();
@@ -35,8 +44,8 @@ impl Searcher {
         self.pv_len[0] = 0;
         let noise = self.skill_noise();
         let hash = b.hash();
-        let tt_move = match self.prev_best {
-            Some((key, mv)) if key == hash && list.iter().any(|&m| m == mv) => mv,
+        let tt_move = match lead {
+            Some(mv) if list.iter().any(|&m| m == mv) => mv,
             _ => self.tt.probe(hash, 0).map_or(Move::NULL, |e| e.mv),
         };
         let side = b.side_to_move().index();
@@ -47,15 +56,15 @@ impl Searcher {
             Some(&self.killers[0]),
             Some(&self.history[side]),
         );
-        let mut alpha = -INF;
-        let beta = INF;
+        let (alpha0, beta) = window;
+        let mut alpha = alpha0;
         let mut best_move = Move::NULL;
         let mut best_score = -INF;
         let mut best_noisy = i32::MIN;
 
         while let Some(mv) = ordered.next(&mut list) {
             let first = ordered.count() == 1;
-            if first {
+            if first && self.root_first.is_none() {
                 self.root_first = Some(mv);
             }
             b.make_move(mv);
@@ -87,20 +96,28 @@ impl Searcher {
                 best_noisy = noisy;
                 best_score = score;
                 best_move = mv;
-                self.root_best = Some((mv, score));
+                // Below the window the score is only an upper bound: no fallback move.
+                if score > alpha0 {
+                    self.root_best = Some((mv, score));
+                }
                 self.update_pv(0, mv);
                 // A later move that beat alpha: its null-window score was above alpha, so the
-                // full-window re-search ran and finished (no abort), and its exact score is
-                // above everything searched before it, the first move included.
+                // re-search ran and finished (no abort), and its score (exact, or a lower bound
+                // when it fails high) is above everything searched before it, the first move
+                // included.
                 if noise == 0 && !first && score > alpha {
                     self.root_proven = Some((mv, score));
                 }
                 if noise == 0 && score > alpha {
                     alpha = score;
                 }
+                if score >= beta {
+                    break;
+                }
             }
         }
-        if !self.aborted && !best_move.is_null() {
+        // Only an exact score goes to the TT; a failed aspiration attempt stores nothing.
+        if !self.aborted && !best_move.is_null() && best_score > alpha0 && best_score < beta {
             self.tt
                 .store(hash, best_move, best_score, depth, Bound::Exact, 0);
         }
