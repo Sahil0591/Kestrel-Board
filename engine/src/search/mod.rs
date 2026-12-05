@@ -284,6 +284,9 @@ pub struct SearchResult {
 pub struct Searcher {
     pub(crate) tt: Tt,
     pub(crate) killers: Vec<[Move; 2]>,
+    /// Quiet-move history `[side][from][to]`. Kept across searches (cleared only by
+    /// `ucinewgame`): history gravity keeps every entry within `[-HISTORY_MAX, HISTORY_MAX]`,
+    /// so it needs no halving, clearing or ageing to stay bounded.
     pub(crate) history: [[[i32; 64]; 64]; 2],
     pub(crate) evaluator: Box<dyn Evaluator>,
     pub(crate) skill: u8,
