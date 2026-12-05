@@ -105,8 +105,8 @@ describe('Review page', () => {
     expect(page.analysisEngine).toBe('kestrel');
     expect(stockfish.terminated).toBe(true);
     await flush();
-    expect(kestrel.commands('go')).toEqual(Array(5).fill('go depth 10'));
-    expect(text('.graph-status')).toBe('Analysis complete at depth 10.');
+    expect(kestrel.commands('go')).toEqual(Array(5).fill('go depth 12'));
+    expect(text('.graph-status')).toBe('Analysis complete at depth 12.');
     // Back to Stockfish: served from the cache, no new searches.
     page.setAnalysisEngine('stockfish');
     await flush();

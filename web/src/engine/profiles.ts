@@ -25,7 +25,7 @@ export const ANALYSIS_ENGINE_DEFAULT: EngineKind = 'stockfish';
 /** Fixed search depth per position for Play's evaluator and for Review. */
 export const ANALYSIS_DEPTH: Record<EngineKind, number> = {
   stockfish: 14,
-  kestrel: 10,
+  kestrel: 12,
 };
 
 /** Human-readable engine names (footer, status text). */
