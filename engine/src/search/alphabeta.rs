@@ -1,10 +1,12 @@
 //! Negamax alpha-beta with principal variation search, check extension, mate distance pruning,
-//! reverse futility pruning, null-move pruning, futility pruning, late move pruning, late move
-//! reductions and draw detection (repetition, fifty-move rule, insufficient material).
+//! reverse futility pruning, null-move pruning, futility pruning, late move pruning, static
+//! exchange (SEE) pruning, late move reductions and draw detection (repetition, fifty-move rule,
+//! insufficient material).
 
 use std::sync::atomic::AtomicBool;
 
 use super::ordering::OrderedMoves;
+use super::see::see_ge;
 use super::tt::Bound;
 use super::{skill_offset, Frame, Searcher, INF, MATE, MATE_BOUND, MAX_PLY, NO_EVAL};
 use crate::board::{Board, Move, PieceType};
@@ -251,9 +253,9 @@ impl Searcher {
             None
         };
         // Late move pruning: after `lmp_limit` quiet moves have been searched, the remaining
-        // quiet moves are skipped (`skip_quiets`). The picker hands out every capture and queen
-        // promotion before the quiets and underpromotions after them, so the loop keeps going
-        // and only the prunable quiets are passed over.
+        // quiet moves are skipped (`skip_quiets`). The picker hands out the winning captures and
+        // queen promotions before the quiets and the losing captures and underpromotions after
+        // them, so the loop keeps going and only the prunable quiets are passed over.
         let lmp_limit = if lmp_allowed(pv_node, in_check, depth, alpha, beta) {
             Some(lmp_limit(depth, improving))
         } else {
@@ -261,15 +263,32 @@ impl Searcher {
         };
         let mut quiets_searched = 0;
         let mut skip_quiets = false;
+        // SEE pruning: the node-level conditions once, the exchange test per move below.
+        let see_allowed = see_prune_allowed(pv_node, in_check, depth, alpha, beta);
 
         while let Some(mv) = ordered.next(&mut list) {
             let index = ordered.count() - 1;
             let quiet = !mv.is_capture() && !mv.is_promotion();
+            let killer = killers.contains(&mv);
+            // The exchange test needs the position before the move; whether the move gives check
+            // is only known after it. A quiet move already skipped by late move pruning (unless
+            // it gives check, and then SEE pruning keeps it too) needs no exchange test, nor does
+            // a capture the picker found to win material, since it passes every threshold <= 0.
+            let see_losing = see_allowed
+                && see_move_candidate(index, mv.is_promotion(), killer, mv == tt_move)
+                && !(quiet && skip_quiets)
+                && (quiet || ordered.last_is_bad_capture())
+                && !see_ge(b, mv, see_threshold(depth, quiet));
             b.make_move(mv);
             let gives_check = b.in_check();
-            if skip_quiets
-                && lmp_move_prunable(quiet, gives_check, killers.contains(&mv), mv == tt_move)
-            {
+            if see_losing && !gives_check {
+                b.unmake_move();
+                // Same bookkeeping as late move pruning: the skipped move is assumed not to beat
+                // alpha, so `best` is raised to alpha; it is not a searched move.
+                best = best.max(alpha);
+                continue;
+            }
+            if skip_quiets && lmp_move_prunable(quiet, gives_check, killer, mv == tt_move) {
                 b.unmake_move();
                 // As with futility pruning, the skipped move is assumed not to beat alpha, so
                 // `best` is raised to alpha (the node is non-PV: alpha is still the original
@@ -296,12 +315,8 @@ impl Searcher {
             let score = if index == 0 {
                 -self.negamax(b, new_depth, ply + 1, -beta, -alpha, stop, true)
             } else {
-                let reduction = lmr_reduction(
-                    depth,
-                    index,
-                    quiet && !in_check && !gives_check,
-                    killers.contains(&mv),
-                );
+                let reduction =
+                    lmr_reduction(depth, index, quiet && !in_check && !gives_check, killer);
                 let mut s = -self.negamax(
                     b,
                     new_depth - reduction,
@@ -480,6 +495,40 @@ fn lmp_allowed(pv_node: bool, in_check: bool, depth: i32, alpha: i32, beta: i32)
 /// (no capture, no promotion) that gives no check and is neither a killer nor the TT move.
 fn lmp_move_prunable(quiet: bool, gives_check: bool, killer: bool, tt_move: bool) -> bool {
     quiet && !gives_check && !killer && !tt_move
+}
+
+/// Deepest remaining depth at which SEE pruning is tried.
+const SEE_MAX_DEPTH: i32 = 6;
+/// A capture is skipped when it loses more than this much material per ply of depth, in cp.
+const SEE_CAPTURE_MARGIN: i32 = 90;
+/// A quiet move is skipped when it loses more than this times depth squared, in cp.
+const SEE_QUIET_MARGIN: i32 = 20;
+
+/// The SEE threshold a move must reach not to be skipped: `-90 * depth` for captures,
+/// `-20 * depth^2` for quiet moves.
+fn see_threshold(depth: i32, quiet: bool) -> i32 {
+    if quiet {
+        -SEE_QUIET_MARGIN * depth * depth
+    } else {
+        -SEE_CAPTURE_MARGIN * depth
+    }
+}
+
+/// Whether SEE pruning may be tried at a node: not at PV nodes, not in check, only near the
+/// horizon, and never against a mate bound.
+fn see_prune_allowed(pv_node: bool, in_check: bool, depth: i32, alpha: i32, beta: i32) -> bool {
+    !pv_node
+        && !in_check
+        && depth <= SEE_MAX_DEPTH
+        && alpha.abs() < MATE_BOUND
+        && beta.abs() < MATE_BOUND
+}
+
+/// Whether a move may be skipped by SEE pruning, before the exchange test (and the check test,
+/// which comes after the move is made): never the first move, a promotion, a killer or the TT
+/// move.
+fn see_move_candidate(index: usize, promotion: bool, killer: bool, tt_move: bool) -> bool {
+    index > 0 && !promotion && !killer && !tt_move
 }
 
 /// Whether the static eval at `ply` is higher than at `ply - 2` (the same side's previous
@@ -661,6 +710,36 @@ mod tests {
         // A PV window (no late move pruning) searches every move.
         let (_, pv_nodes, _) = probe(fen, 1, alpha - 1, alpha + 1);
         assert!((pv_nodes as usize) > list.len(), "{pv_nodes}");
+    }
+
+    #[test]
+    fn see_thresholds_are_linear_for_captures_and_quadratic_for_quiets() {
+        assert_eq!(see_threshold(1, false), -90);
+        assert_eq!(see_threshold(4, false), -360);
+        assert_eq!(see_threshold(1, true), -20);
+        assert_eq!(see_threshold(3, true), -180);
+        assert_eq!(see_threshold(SEE_MAX_DEPTH, true), -720);
+    }
+
+    #[test]
+    fn see_pruning_is_never_tried_at_pv_check_deep_or_mate_nodes() {
+        assert!(see_prune_allowed(false, false, 1, -1, 0));
+        assert!(see_prune_allowed(false, false, SEE_MAX_DEPTH, 299, 300));
+        assert!(!see_prune_allowed(true, false, 3, -1, 1));
+        assert!(!see_prune_allowed(false, true, 3, -1, 0));
+        assert!(!see_prune_allowed(false, false, SEE_MAX_DEPTH + 1, -1, 0));
+        let m = MATE_BOUND;
+        assert!(!see_prune_allowed(false, false, 3, m, m + 1));
+        assert!(!see_prune_allowed(false, false, 3, -m - 1, -m));
+    }
+
+    #[test]
+    fn see_pruning_spares_the_first_move_promotions_killers_and_the_tt_move() {
+        assert!(see_move_candidate(1, false, false, false));
+        assert!(!see_move_candidate(0, false, false, false));
+        assert!(!see_move_candidate(3, true, false, false));
+        assert!(!see_move_candidate(3, false, true, false));
+        assert!(!see_move_candidate(3, false, false, true));
     }
 
     fn stack_of(evals: &[i32]) -> Vec<Frame> {
