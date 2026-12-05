@@ -11,6 +11,7 @@
 pub mod alphabeta;
 pub mod ordering;
 pub mod qsearch;
+pub mod see;
 pub mod tt;
 
 use std::sync::atomic::{AtomicBool, Ordering};
