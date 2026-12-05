@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::board::Move;
 use crate::clock::now_ms;
+use crate::search::time::TimeManager;
 use crate::search::{choose_after_abort, IterationResult, Limits, SearchInfo, MAX_PLY};
 use crate::uci::{Control, UciEngine};
 
@@ -23,7 +24,8 @@ pub const MAX_SLICE_MS: f64 = 240.0;
 struct Running {
     limits: Limits,
     start: f64,
-    soft: Option<f64>,
+    /// Hard deadline and the stop rule after each completed iteration, as in `search`.
+    time: TimeManager,
     hard: Option<f64>,
     depth: u32,
     max_depth: u32,
@@ -112,7 +114,7 @@ impl Session {
             return;
         }
         let start = now_ms();
-        let budget = limits.time_budget(board.side_to_move());
+        let time = TimeManager::new(&limits, board.side_to_move(), start);
         let searcher = self.engine.searcher_mut();
         searcher.reset_nodes();
         searcher.set_node_limit(limits.nodes);
@@ -121,8 +123,8 @@ impl Session {
             max_depth = max_depth.min(cap);
         }
         self.running = Some(Running {
-            soft: budget.map(|(s, _)| start + s),
-            hard: budget.map(|(_, h)| start + h),
+            hard: time.hard_deadline(),
+            time,
             limits,
             start,
             depth: 1,
@@ -163,11 +165,14 @@ impl Session {
                     time_ms: (now - run.start).max(0.0) as u64,
                 }
                 .to_uci());
+                // Only completed iterations reach the time manager: a depth retried after a
+                // slice cut-off is not a new iteration for the stability count.
+                let more = run.time.iteration_done(it.best_move, it.score, now);
                 run.best = Some(it);
                 run.cut_off = None;
                 run.depth += 1;
                 run.slice = self.min_slice;
-                done = run.depth > run.max_depth || run.soft.is_some_and(|s| now >= s);
+                done = run.depth > run.max_depth || !more;
             }
             None => {
                 let searcher = self.engine.searcher_mut();
