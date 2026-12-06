@@ -180,9 +180,11 @@ flowchart TB
     AB --> TT[("Transposition table")]
     AB --> QS["Quiescence search"]
     AB --> GEN["Move generation"]
-    QS --> EVAL["Evaluator trait"]
+    AB --> EVAL["Evaluator trait<br/>told of every make and unmake"]
+    QS --> EVAL
+    EVAL --> NNUE["v3b: NNUE (default)<br/>lazy accumulator stack, SIMD"]
     EVAL --> HCE["v2: hand-crafted<br/>tapered material + PSTs"]
-    EVAL --> NNUE["v3: NNUE<br/>incremental accumulator"]
+    NNUE --> NET[("Embedded network<br/>engine/nets/kestrel.nnue")]
     GEN --> POS
     SEARCH -->|info / bestmove| UCI
     BENCH["kestrel bench"] --> SEARCH
@@ -193,7 +195,7 @@ Source layout in `engine/src/`:
 
 | Module | Diagram box | What it does |
 |---|---|---|
-| `uci.rs` | UCI front end | `UciEngine`: a line-oriented state machine (`handle_line` answers `uci`, `isready`, `ucinewgame`, `setoption`, `position`, `bench`, `quit` and returns `Control::Go` for `go`; `run_search` runs it). `run` is the native stdin loop: searches run on a scoped thread so `stop`, `isready` and `quit` are answered while searching. Options: `Hash` (1 to 256 MB, default 16), `Threads` (fixed at 1), `Skill Level` (1 to 8, default 8) |
+| `uci.rs` | UCI front end | `UciEngine`: a line-oriented state machine (`handle_line` answers `uci`, `isready`, `ucinewgame`, `setoption`, `position`, `bench`, `quit`, and the non-UCI `d` (prints the FEN) and `eval` (prints `eval <cp>`, the static evaluation, used by `training/`'s checker), and returns `Control::Go` for `go`; `run_search` runs it). `run` is the native stdin loop: searches run on a scoped thread so `stop`, `isready` and `quit` are answered while searching. Options: `Hash` (1 to 256 MB, default 16), `Threads` (fixed at 1), `Skill Level` (1 to 8, default 8) |
 | `board/mod.rs` | Board | `Board`: bitboards per piece type and colour, mailbox, side to move, castling, en passant, move counters, incremental Zobrist hash; make and unmake (internal undo stack), null moves, check detection, insufficient material, repetition count (looks back only `halfmove_clock` plies and never past a null move) |
 | `board/types.rs`, `board/bitboard.rs`, `board/moves.rs` | Board | `Square`, `Color`, `PieceType`, `Piece`, `CastlingRights`; `Bitboard` (u64 newtype, popcount, lsb iteration); `Move` (16 bits: from, to, 4 flag bits; UCI output such as `e7e8q`, castling as `e1g1`) |
 | `board/fen.rs` | Board | FEN parsing with `FenError`, FEN printing |
@@ -208,8 +210,9 @@ Source layout in `engine/src/`:
 | `search/see.rs` | Static exchange evaluation | `see_ge(board, move, threshold)`: whether a move wins at least `threshold` cp when both sides recapture on the target square with their least valuable attacker (swap algorithm with x-rays, early exit). Values pawn 100, knight and bishop 300, rook 500, queen 900, king 20000 |
 | `search/time.rs` | Time management | `TimeManager`, shared by `search` and the browser `Session`: the hard deadline from `Limits::time_budget` and, after each completed iteration, whether another may start (best-move stability and score-drop scaling for clock-based `go`) |
 | `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option |
-| `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait (side to move's view); `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus |
-| `eval/nnue.rs` | Evaluation | Placeholder for NNUE (v3) |
+| `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait: `evaluate` (side to move's view), plus `reset` at the root and `make_move`, `unmake_move` and `make_null_move` hooks that the search calls through `Searcher::make`, `unmake`, `make_null` and `unmake_null`; `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus (kept for tests and comparison) |
+| `eval/nnue.rs` | Evaluation | `Network`: reads a version 1 `.nnue` file (contract in `docs/ML_PIPELINE.md`), embedded with `include_bytes!` from `engine/nets/kestrel.nnue` and parsed once (`OnceLock`); `Nnue`: the default evaluator. It keeps one entry per ply with the features the move changed (at most two off and two on) and brings the accumulators up to date only when a position is evaluated, from the deepest computed entry below; a null move pushes an empty change |
+| `eval/simd.rs` | Evaluation | The two inner loops with a scalar reference: the SCReLU output (`screlu_dot`, SSE2 on every x86-64, AVX2 when the CPU has it, `simd128` in WebAssembly builds that enable it) and the accumulator update (the compiler's vectorisation, also built for AVX2) |
 | `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |
 | `session.rs` | Browser bridge | `Session`: UCI for hosts without threads. A `go` runs in steps (`step`), one iterative-deepening iteration per step when it fits a 30 to 240 ms slice; a cut-off iteration is retried with a longer slice, the TT keeps its work. `stop` prints `bestmove` at once |
 | `wasm.rs` | Browser bridge | `wasm32` only: C ABI exports `kestrel_input_ptr`, `kestrel_input_capacity`, `kestrel_command(len)` and `kestrel_step()` over one `Session`; imports `env.kestrel_output(ptr, len)` and `env.kestrel_now_ms()`. Built as a `cdylib` without a bindings generator |

@@ -204,7 +204,7 @@ pub fn mg_eg_white(board: &Board) -> (i32, i32) {
 }
 
 impl Evaluator for Hce {
-    fn evaluate(&self, board: &Board) -> i32 {
+    fn evaluate(&mut self, board: &Board) -> i32 {
         let (mg, eg) = mg_eg_white(board);
         let phase = game_phase(board);
         let white = (mg * phase + eg * (MAX_PHASE - phase)) / MAX_PHASE;

@@ -72,7 +72,7 @@ impl Searcher {
             if first && self.root_first.is_none() {
                 self.root_first = Some(mv);
             }
-            b.make_move(mv);
+            self.make(b, mv);
             let score = if noise > 0 || first {
                 -self.negamax(b, depth - 1, 1, -beta, -alpha, stop, true)
             } else {
@@ -83,7 +83,7 @@ impl Searcher {
                     s
                 }
             };
-            b.unmake_move();
+            self.unmake(b);
             if self.aborted {
                 break;
             }
@@ -187,7 +187,7 @@ impl Searcher {
             return self.qsearch(b, ply, alpha, beta, stop);
         }
         if ply >= MAX_PLY - 1 {
-            return self.evaluate(b);
+            return self.static_eval(b);
         }
         self.nodes += 1;
         self.seldepth = self.seldepth.max(ply);
@@ -217,7 +217,11 @@ impl Searcher {
 
         // Static eval, once per node (none in check), and the per-ply stack entry. It is written
         // before any child is searched, so no stale value from another branch is read below.
-        let static_eval = if in_check { NO_EVAL } else { self.evaluate(b) };
+        let static_eval = if in_check {
+            NO_EVAL
+        } else {
+            self.static_eval(b)
+        };
         // `excluded` is kept: the verification search writes the same frame as its node.
         self.stack[ply] = Frame {
             static_eval,
@@ -245,9 +249,9 @@ impl Searcher {
             let non_pawn = b.colors(us) & !(b.pieces(PieceType::Pawn) | b.pieces(PieceType::King));
             if non_pawn.any() && static_eval >= beta {
                 let r = 2 + depth / 6;
-                b.make_null_move();
+                self.make_null(b);
                 let score = -self.negamax(b, depth - 1 - r, ply + 1, -beta, -beta + 1, stop, false);
-                b.unmake_null_move();
+                self.unmake_null(b);
                 if self.aborted {
                     return 0;
                 }
@@ -337,17 +341,17 @@ impl Searcher {
                 && !(quiet && skip_quiets)
                 && (quiet || ordered.last_is_bad_capture())
                 && !see_ge(b, mv, see_threshold(depth, quiet));
-            b.make_move(mv);
+            self.make(b, mv);
             let gives_check = b.in_check();
             if see_losing && !gives_check {
-                b.unmake_move();
+                self.unmake(b);
                 // Same bookkeeping as late move pruning: the skipped move is assumed not to beat
                 // alpha, so `best` is raised to alpha; it is not a searched move.
                 best = best.max(alpha);
                 continue;
             }
             if skip_quiets && lmp_move_prunable(quiet, gives_check, killer, mv == tt_move) {
-                b.unmake_move();
+                self.unmake(b);
                 // As with futility pruning, the skipped move is assumed not to beat alpha, so
                 // `best` is raised to alpha (the node is non-PV: alpha is still the original
                 // null-window alpha here, since any score above it is a cutoff). A fail-low
@@ -359,7 +363,7 @@ impl Searcher {
             }
             if let Some(fv) = futility_value {
                 if fv <= alpha && fp_move_prunable(index, quiet, gives_check) {
-                    b.unmake_move();
+                    self.unmake(b);
                     // The skipped move is assumed to score at most `fv` (<= alpha), so `best` is
                     // raised to it: a fail-low result then stays an honest upper bound for the
                     // skipped moves too, instead of the possibly much lower score of the moves
@@ -392,7 +396,7 @@ impl Searcher {
                 }
                 s
             };
-            b.unmake_move();
+            self.unmake(b);
             if self.aborted {
                 return 0;
             }
@@ -882,7 +886,8 @@ mod tests {
 
     /// Runs `negamax` at ply 1 on a fresh searcher; returns the score and the node count.
     fn probe(fen: &str, depth: i32, alpha: i32, beta: i32) -> (i32, u64, i32) {
-        let mut searcher = Searcher::new(1);
+        // The hand-crafted evaluation: these tests pick positions and windows by its scores.
+        let mut searcher = Searcher::with_evaluator(1, Box::new(crate::eval::Hce));
         let mut b = Board::from_fen(fen).unwrap();
         let eval = searcher.evaluate(&b);
         let stop = AtomicBool::new(false);

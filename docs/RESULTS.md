@@ -47,6 +47,7 @@ At the end of v3a both builds played 2100, 2400 and 2700, one after the other. E
 | 2026-12-05 | Time management (stability and score-drop scaling, no new iteration after half the target) | `f5dfe6b` (899002) | `3a35bbb` (899002) | [0, 10] | 656 | 181 / 221 / 254 | -38.8 +/- 20.8 | -50.1 +/- 26.6 | -2.95 | failed |
 | 2026-12-05 | Time management (variation: no new iteration after the scaled target) | `e3fabc5` (899002) | `3a35bbb` (899002) | [0, 10] | 2856 | 1009 / 946 / 901 | +13.1 +/- 9.6 | +17.6 +/- 12.7 | 2.96 | passed |
 | 2026-12-05 | Singular extensions | `73a7416` (1386036) | `e3fabc5` (899002) | [0, 10] | 816 | 305 / 292 / 219 | +36.8 +/- 17.8 | +49.5 +/- 23.8 | 2.98 | passed |
+| 2026-12-06 | NNUE network 1 in place of the hand-crafted evaluation (v3b) | `82972e6` (1217603) | v3a `1f5590d` (1386036) | [0, 5] | 336 | 288 / 15 / 33 | +345.2 +/- 51.6 | +456.8 +/- 37.2 | 2.95 | passed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
@@ -57,5 +58,7 @@ Capture history failed with its history term too small to change which victim is
 Continuation history gained nothing with the history-adjusted late move reductions (+0.4 Elo in 8100 games), and its variation, which kept only the move ordering term, did worse, so it is rejected; time management and singular extensions were rebuilt on history gravity again, with neither capture nor continuation history.
 
 Time management first stopped starting iterations once half of its scaled target was gone. It used the same time per move and reached the same depth as the build without it in every phase of the game, yet lost steadily: the plain rule lets an iteration that starts before the target run on toward the hard limit, which gives extra time to exactly the positions where the tree grows, and stopping at half the target removed that. Its variation starts iterations until the whole scaled target is gone, keeping the stability and score-drop scaling, and passed.
+
+NNUE network 1 (`(768 -> 128)x2 -> 1`, trained on 253 million positions from the Lichess evaluation database, `docs/ML_PIPELINE.md`) is the first v3b match and the first with the tighter `[0, 5]` bounds. It passed after 336 games despite searching about 20% fewer nodes per second than the hand-crafted evaluation: 121 of 168 game pairs were won twice and only one pair was lost (`Ptnml [0, 1, 32, 14, 121]`). Every game ended normally, nearly all by checkmate, with no time losses, crashes or illegal moves. The Elo size is only a rough figure at this sample size, and an unbalanced book exaggerates large differences; the baseline match at the end of v3b gives the rating.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

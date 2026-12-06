@@ -30,7 +30,7 @@ impl Searcher {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
-            return self.evaluate(b);
+            return self.static_eval(b);
         }
 
         let in_check = b.in_check();
@@ -43,7 +43,7 @@ impl Searcher {
             }
             best = -INF;
         } else {
-            let stand_pat = self.evaluate(b);
+            let stand_pat = self.static_eval(b);
             if stand_pat >= beta {
                 return stand_pat;
             }
@@ -60,9 +60,9 @@ impl Searcher {
             if !in_check && ordered.last_is_bad_capture() {
                 continue;
             }
-            b.make_move(mv);
+            self.make(b, mv);
             let score = -self.qsearch(b, ply + 1, -beta, -alpha, stop);
-            b.unmake_move();
+            self.unmake(b);
             if self.aborted {
                 return 0;
             }

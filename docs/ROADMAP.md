@@ -96,7 +96,7 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 - [x] Train first network on CUDA with bullet (`training/trainer`, 40 superbatches in 7 minutes on the RTX 3050)
 - [x] Quantise + export weights, with a PyTorch checker (`kestrel_training.nnue`, `kestrel_training.check_nnue`)
 - [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`)
-- [ ] SPRT test vs the best v3a build, record Elo gain
+- [x] SPRT test vs the best v3a build, record Elo gain (network 1: passed `[0, 5]` in 336 games, about +345 Elo, `docs/RESULTS.md`)
 - [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round
 - [ ] NNUE Kestrel in the browser
 - [ ] Network upgrades: king buckets, output buckets, wider hidden layer

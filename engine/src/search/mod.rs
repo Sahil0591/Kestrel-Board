@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::board::{Board, Color, Move};
 use crate::clock::now_ms;
-use crate::eval::{Evaluator, Hce};
+use crate::eval::{Evaluator, Nnue};
 use time::TimeManager;
 use tt::Tt;
 
@@ -339,9 +339,9 @@ impl Default for Searcher {
 }
 
 impl Searcher {
-    /// A searcher with a `hash_mb` MB transposition table and the hand-crafted evaluation.
+    /// A searcher with a `hash_mb` MB transposition table and the NNUE evaluation.
     pub fn new(hash_mb: usize) -> Searcher {
-        Searcher::with_evaluator(hash_mb, Box::new(Hce))
+        Searcher::with_evaluator(hash_mb, Box::new(Nnue::new()))
     }
 
     /// A searcher with a custom evaluator.
@@ -465,6 +465,7 @@ impl Searcher {
         self.root_first = None;
         self.root_proven = None;
         let mut b = board.clone();
+        self.evaluator.reset(&b);
         let depth = depth.clamp(1, (MAX_PLY - 1) as u32);
         let hash = board.hash();
         let mut lead = self
@@ -598,9 +599,44 @@ impl Searcher {
         result
     }
 
-    /// Static evaluation of `board` from the side to move's view.
-    pub fn evaluate(&self, board: &Board) -> i32 {
+    /// Static evaluation of `board` from the side to move's view, outside a search.
+    pub fn evaluate(&mut self, board: &Board) -> i32 {
+        self.evaluator.reset(board);
         self.evaluator.evaluate(board)
+    }
+
+    /// Static evaluation of the position the search has reached.
+    #[inline]
+    pub(crate) fn static_eval(&mut self, board: &Board) -> i32 {
+        self.evaluator.evaluate(board)
+    }
+
+    /// Makes `mv` on `board`, telling the evaluator first.
+    #[inline]
+    pub(crate) fn make(&mut self, board: &mut Board, mv: Move) {
+        self.evaluator.make_move(board, mv);
+        board.make_move(mv);
+    }
+
+    /// Unmakes the last move on `board`.
+    #[inline]
+    pub(crate) fn unmake(&mut self, board: &mut Board) {
+        board.unmake_move();
+        self.evaluator.unmake_move();
+    }
+
+    /// Makes a null move on `board`.
+    #[inline]
+    pub(crate) fn make_null(&mut self, board: &mut Board) {
+        self.evaluator.make_null_move();
+        board.make_null_move();
+    }
+
+    /// Unmakes a null move on `board`.
+    #[inline]
+    pub(crate) fn unmake_null(&mut self, board: &mut Board) {
+        board.unmake_null_move();
+        self.evaluator.unmake_move();
     }
 
     /// True if the search must stop now. Checks the stop flag and the clock every 2048 nodes and
@@ -867,7 +903,8 @@ mod tests {
             Board::from_fen("rnbqkbnr/ppp2ppp/3p4/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR w KQkq - 0 3")
                 .unwrap();
         let stop = AtomicBool::new(false);
-        let mut s = Searcher::new(1);
+        // The hand-crafted evaluation, whose ordering the last assertion relies on.
+        let mut s = Searcher::with_evaluator(1, Box::new(crate::eval::Hce));
         s.reset_nodes();
         let mut best = Move::NULL;
         for depth in 1..=4 {
