@@ -100,3 +100,21 @@ jobs:
           cache-dependency-path: training/pyproject.toml
       - run: pip install -e ".[dev]"
       - run: pytest
+
+  extract:
+    name: Training data extractor
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: training/extract
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: training/extract
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test

@@ -23,3 +23,6 @@ coverage/
 # engine testing (local only): kept builds, match output, book, Stockfish
 builds/
 tools/
+
+# training data (local only)
+data/

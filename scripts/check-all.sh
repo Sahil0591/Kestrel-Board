@@ -58,6 +58,20 @@ run_training() {
   [ -x "$vpy" ] || vpy=.venv/Scripts/python.exe
   "$vpy" -m pip install --quiet -e ".[dev]"
   "$vpy" -m pytest
+  # Keeps the crates' downloads next to bullet when that cache exists (docs/ML_PIPELINE.md).
+  if [ -d "$ROOT/tools/cargo-home" ]; then
+    export CARGO_HOME="$ROOT/tools/cargo-home"
+  fi
+  cd "$ROOT/training/extract"
+  cargo fmt --check
+  cargo clippy --all-targets -- -D warnings
+  cargo test
+  # The trainer builds bullet with CUDA, so it is only checked where the toolkit is installed.
+  cd "$ROOT/training/trainer"
+  cargo fmt --check
+  if [ -n "${CUDA_PATH:-}" ]; then
+    cargo clippy --all-targets -- -D warnings
+  fi
 }
 
 step "no-emdash" bash scripts/checks/no-emdash.sh

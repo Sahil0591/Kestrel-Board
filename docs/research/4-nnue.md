@@ -91,7 +91,7 @@ The Lichess evaluation database (CC0): one JSON line per position, `fen` plus a 
 
 **Bias to watch:** analysis-board positions over-represent openings, puzzles and famous games, unlike the positions Kestrel's search actually meets. That is one reason network 2 is trained on self-play. Duplicates are already removed by Lichess (one record per FEN).
 
-**How much:** the Stockfish documentation and the TalkChess threads behind section 3 of `0-approach.md` agree that small first networks keep improving up to a few hundred million positions. Network 1 starts with what the filter leaves from the whole database, likely 100 to 200 million positions, at 32 bytes each in bulletformat (3 to 6 GB).
+**How much:** the Stockfish documentation and the TalkChess threads behind section 3 of `0-approach.md` agree that small first networks keep improving up to a few hundred million positions. Network 1 starts with what the filter leaves from the whole database: 254.7 million positions in the first run, at 32 bytes each in bulletformat (8.1 GB).
 
 **Training time:** bullet's `simple` schedule is 40 superbatches of 6104 batches of 16,384 positions, about 4 billion positions seen. On the development laptop's RTX 3050 (4 GB) the speed is not known yet; it is measured on a short run first, and the schedule is sized so one run stays under 3 hours (or the owner is asked first).
 

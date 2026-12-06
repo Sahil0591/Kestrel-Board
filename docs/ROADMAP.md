@@ -92,9 +92,9 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 ### Tasks: v3b, self-trained NNUE
 
 - [x] Reading notes for steps 4 and 5 ([docs/research/4-nnue.md](research/4-nnue.md), [docs/research/5-browser-speed.md](research/5-browser-speed.md)); the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
-- [ ] Dataset pipeline (extract, filter, label) from the Lichess evaluation database
-- [ ] Train first network on CUDA with bullet
-- [ ] Quantise + export weights, with a PyTorch checker
+- [x] Dataset pipeline (extract, filter, label) from the Lichess evaluation database (`scripts/make-dataset.sh`, `training/extract`: 253 million training positions)
+- [x] Train first network on CUDA with bullet (`training/trainer`, 40 superbatches in 7 minutes on the RTX 3050)
+- [x] Quantise + export weights, with a PyTorch checker (`kestrel_training.nnue`, `kestrel_training.check_nnue`)
 - [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`)
 - [ ] SPRT test vs the best v3a build, record Elo gain
 - [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round

@@ -64,9 +64,9 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 ```
 engine/      Kestrel engine (crate kestrel-engine): board, movegen, search, eval, UCI
 web/         TypeScript web app: board, eval bar, modes
-training/    Python: data pipeline, NNUE training, WDL model
+training/    Python: NNUE export and checks, WDL model; extract/: dataset extractor; trainer/: bullet trainer (Rust)
 docs/        Architecture, ML pipeline, roadmap, research notes
-scripts/     check-all.sh, engine-match.sh (SPRT), baseline.sh, save-build.sh, hook setup and repo checks (em-dash, docs, hooks)
+scripts/     check-all.sh, engine-match.sh (SPRT), baseline.sh, save-build.sh, make-dataset.sh, hook setup and repo checks (em-dash, docs, hooks)
 .githooks/   commit-msg and pre-commit hooks
 ```
 

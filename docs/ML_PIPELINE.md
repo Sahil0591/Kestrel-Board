@@ -19,6 +19,12 @@ flowchart LR
 
 Decided in [research/0-approach.md](research/0-approach.md): network 1 learns from the Lichess evaluation database, already scored by Stockfish, so no labelling run is needed; network 2 learns from Kestrel's own self-play (section 3). The reasons behind each filter are in [research/4-nnue.md](research/4-nnue.md) (section 6).
 
+**Running it:** `bash scripts/make-dataset.sh` streams the database (about 22.5 GB, never stored) through `training/extract` (Rust, using Kestrel's own board code for the check and capture filters), writes text lines, converts them with `bullet-utils convert --from text`, shuffles them with `bullet-utils shuffle` and deletes the text. Every 200th kept position goes to a validation file instead. Everything lands in `data/lichess-evals/` (gitignored): `train.bin` and `valid.bin`. Notes from the first run:
+
+- Lichess writes castling as the king taking its own rook (`e1h1`); the extractor rewrites it to the king's two-square move before reading it.
+- Scores are from White's point of view, as bullet's text format expects (checked on positions with a material lead, with either side to move).
+- The first full run (2026-12-06, database dated 2026-12-02) read 418,731,891 records in 34 minutes and kept 254,692,764 (60.8%). Skipped: captures or promotions as the best move 82,058,800 (19.6%), mates 51,955,231 (12.4%), checks 24,508,462 (5.9%), scores above 3000 cp 5,464,217 (1.3%), unreadable 52,417. Another 12,010 set-up positions with more than 32 pieces were dropped by the converter (the extractor now skips them itself). Result: `train.bin` 253,407,341 positions (8.1 GB) and `valid.bin` 1,273,413, after 4 minutes of converting and shuffling.
+
 Why engine labels instead of game results alone: one mistake late in a won game would otherwise teach the network that the position before it was good. The Lichess evaluation database has no game results at all, so network 1 learns from the evaluation only (`wdl = 0`); self-play data adds real results.
 
 ## 2. NNUE network
@@ -99,6 +105,25 @@ Total 197,440 bytes. Offsets 16 to 197,394 are the first 197,378 bytes of bullet
 
 **Training target.** `target = wdl * result + (1 - wdl) * sigmoid(score / 400)`, both from the side to move's view; loss `(sigmoid(output) - target)^2`.
 
+### Training, export and checks
+
+Tools (all local, gitignored under `tools/`): bullet at commit `d8a6bee` (`git clone https://github.com/jw1912/bullet tools/bullet`, then `cargo build -r --package bullet-utils`), the CUDA Toolkit 12.9 with `CUDA_PATH` set, and PyTorch 2.11 with CUDA 12.8 in `training/.venv` (`pip install torch --index-url https://download.pytorch.org/whl/cu128`) for the checker. On the development laptop (RTX 3050 Laptop, 4 GB) `CARGO_HOME` and `PIP_CACHE_DIR` point into `tools/` because the system drive is nearly full.
+
+```bash
+# Train (training/trainer, a small crate around bullet_lib with the cuda feature)
+cd training/trainer && cargo build --release
+target/release/kestrel-trainer --id net1 --superbatches 40 --out ../../data/nets     ../../data/lichess-evals/train.bin ../../data/lichess-evals/valid.bin
+# Export a checkpoint to the .nnue format, then check it
+cd ../ && .venv/Scripts/python -m kestrel_training.nnue export ../data/nets/net1-40/quantised.bin net1.nnue
+.venv/Scripts/python -m kestrel_training.check_nnue ../data/nets/net1-40 net1.nnue FENS.txt --engine ../engine/target/release/kestrel
+```
+
+- **Speed:** about 9.6 million positions a second on the RTX 3050, so one superbatch (100 million positions) takes about 10 seconds and the default 40 superbatches about 7 minutes.
+- **The learning rate** decays along a cosine from 0.001 to 0.001 x 0.3^5 by the last superbatch. A run of one superbatch therefore trains at the final, tiny rate and learns almost nothing; use at least a few superbatches even for quick tests.
+- **`kestrel_training.nnue`** reads bullet's `quantised.bin`, writes the `.nnue` file and evaluates positions in integers exactly as the engine does (the reference). Its contract tests pin the worked example, the file layout and the integer formula.
+- **`kestrel_training.check_nnue`** compares, on a list of positions, the float network from bullet's `raw.bin` (computed with PyTorch) with the integer reference (a few centipawns of quantisation error is expected; more than 25 fails), and with `--engine` the engine's `eval` command with the reference (must be identical). On the first test network: mean difference 2.5 cp, maximum 10 cp, engine identical on 300 of 300 positions.
+- **Checking bullet's feature indexing:** the float network's loss on training positions, computed with our contract's indexing, matched the loss bullet reported (0.0053 against 0.0055); a different indexing would not fit the targets at all.
+
 ## 3. Self-play loop
 
 ```mermaid
@@ -132,12 +157,15 @@ flowchart LR
 
 ## 5. Code layout
 
-The Python package `kestrel_training` in `training/src/` is a skeleton until v3; the modules exist with docstrings only and no PyTorch dependency yet.
+The Python package `kestrel_training` in `training/src/` holds the NNUE export and checks; the dataset and WDL modules are still skeletons with docstrings only. PyTorch is only needed by `check_nnue` (and its test, skipped without it). The dataset for network 1 is built by a separate Rust crate, `training/extract` (`kestrel-extract`), because it has to read about 420 million JSON records and check each position with Kestrel's move generator; bullet itself lives outside the repository in `tools/bullet` (gitignored).
 
 | Module | Stage |
 |---|---|
-| `dataset/extract.py`, `dataset/filter.py`, `dataset/label.py` | Building the dataset (section 1) |
-| `nnue.py` | NNUE network and training (section 2, v3) |
+| `training/extract/` (Rust) | Network 1's dataset from the Lichess evaluation database (section 1) |
+| `dataset/extract.py`, `dataset/filter.py`, `dataset/label.py` | Building later datasets, for example from self-play (section 1) |
+| `training/trainer/` (Rust, bullet) | Training the NNUE on CUDA (section 2) |
+| `nnue.py` | The network contract in Python: `.nnue` export and the integer reference evaluation (section 2) |
+| `check_nnue.py` | Checks an exported network against bullet's float weights (PyTorch) and the engine (section 2) |
 | `wdl.py` | WDL predictor (section 4, v4) |
 
 ## 6. What gets measured
