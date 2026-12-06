@@ -91,7 +91,7 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 
 ### Tasks: v3b, self-trained NNUE
 
-- [ ] Reading notes for steps 4 and 5; the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
+- [x] Reading notes for steps 4 and 5 ([docs/research/4-nnue.md](research/4-nnue.md), [docs/research/5-browser-speed.md](research/5-browser-speed.md)); the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
 - [ ] Dataset pipeline (extract, filter, label) from the Lichess evaluation database
 - [ ] Train first network on CUDA with bullet
 - [ ] Quantise + export weights, with a PyTorch checker
