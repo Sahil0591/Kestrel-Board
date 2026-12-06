@@ -13,8 +13,16 @@ Kestrel against Stockfish 19 limited with `UCI_LimitStrength`, 400 games per lev
 | 2026-12-02 | v2 (`02e172e`) | 14124800 | 1500 | 400 | 387 / 1 / 12 | 96.9% | +597 +/- 106 | |
 | 2026-12-02 | v2 (`02e172e`) | 14124800 | 1800 | 400 | 348 / 6 / 46 | 87.8% | +342 +/- 50 | |
 | 2026-12-02 | v2 (`02e172e`) | 14124800 | 2100 | 400 | 312 / 13 / 75 | 79.6% | +237 +/- 41 | **about 2340** |
+| 2026-12-05 | v2 (`02e172e`) | 14124800 | 2100 | 400 | 311 / 17 / 72 | 79.9% | +239 +/- 40 | |
+| 2026-12-05 | v2 (`02e172e`) | 14124800 | 2400 | 400 | 220 / 37 / 143 | 59.6% | +68 +/- 31 | **about 2470** |
+| 2026-12-05 | v2 (`02e172e`) | 14124800 | 2700 | 400 | 88 / 40 / 272 | 27.0% | -173 +/- 35 | |
+| 2026-12-06 | v3a (`1f5590d`) | 1386036 | 2100 | 400 | 340 / 11 / 49 | 86.4% | +321 +/- 51 | |
+| 2026-12-06 | v3a (`1f5590d`) | 1386036 | 2400 | 400 | 259 / 30 / 111 | 68.5% | +135 +/- 33 | |
+| 2026-12-06 | v3a (`1f5590d`) | 1386036 | 2700 | 400 | 134 / 58 / 208 | 40.8% | -65 +/- 30 | **about 2635** |
 
 The v2 estimate comes from the 2100 match, the closest one: lopsided scores like 97% say little about the size of the gap. Kestrel is already well above the levels the plan guessed, so the repeat at the end of v3a also plays `UCI_Elo` 2400 and 2700 (for both v2 and the new build), giving matches near 50%. At about 2340, the SPRT bounds stay at `[0, 10]` and `[-10, 0]` (they tighten above about 2500).
+
+At the end of v3a both builds played 2100, 2400 and 2700, one after the other. Each estimate again comes from the match closest to 50%, so v2 now reads about 2470 (its 2400 match) instead of 2340: Stockfish's limited levels are not evenly spaced at this time control, and the 2100 match alone underrated it. The fair comparison is level by level, where v3a scores +82, +67 and +108 Elo more than v2 against the same opponents, so v3a's search is worth roughly 70 to 110 Elo at 8+0.08. Kestrel is now above about 2500, so the SPRT bounds tighten to `[0, 5]` and `[-5, 0]` from v3b on (TESTING.md).
 
 ## SPRT matches
 
@@ -47,5 +55,7 @@ Review fix 5 bundled three changes; clearing the killers at the start of each se
 Capture history failed with its history term too small to change which victim is taken first, and its variation, four times stronger, did worse, so it is rejected; continuation history, time management and singular extensions were rebuilt on history gravity without it.
 
 Continuation history gained nothing with the history-adjusted late move reductions (+0.4 Elo in 8100 games), and its variation, which kept only the move ordering term, did worse, so it is rejected; time management and singular extensions were rebuilt on history gravity again, with neither capture nor continuation history.
+
+Time management first stopped starting iterations once half of its scaled target was gone. It used the same time per move and reached the same depth as the build without it in every phase of the game, yet lost steadily: the plain rule lets an iteration that starts before the target run on toward the hard limit, which gives extra time to exactly the positions where the tree grows, and stopping at half the target removed that. Its variation starts iterations until the whole scaled target is gone, keeping the stability and score-drop scaling, and passed.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).

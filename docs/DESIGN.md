@@ -139,7 +139,7 @@ Both engines are WebAssembly in a Web Worker behind the same `EngineAdapter` (UC
 
 ### Kestrel
 
-- This project's engine (`engine/`, Rust), compiled to `wasm32-unknown-unknown` with a plain C ABI (`engine/src/wasm.rs`, no bindings generator), about 135KB. `web/scripts/build-kestrel.mjs` (run by `predev`, `pretest` and `prebuild`) builds it with cargo and copies it to `web/public/engine/kestrel.wasm` (gitignored), so the web app needs Rust with the `wasm32-unknown-unknown` target.
+- This project's engine (`engine/`, Rust), compiled to `wasm32-unknown-unknown` with a plain C ABI (`engine/src/wasm.rs`, no bindings generator), about 140KB. `web/scripts/build-kestrel.mjs` (run by `predev`, `pretest` and `prebuild`) builds it with cargo and copies it to `web/public/engine/kestrel.wasm` (gitignored), so the web app needs Rust with the `wasm32-unknown-unknown` target.
 - `engine/kestrel.worker.ts` is a module worker bundled by Vite. It fetches the `.wasm` and runs it through `engine/kestrelHost.ts`, which passes UCI lines in and out. The module has no threads: a `go` is searched in short steps (30 to 240 ms, `engine/src/session.rs`), each scheduled with `setTimeout`, so `stop` and `isready` are answered between steps. Single-threaded, so no COOP/COEP headers.
 - In V8 it searches about 5 million nodes per second and gives the same `bench` node count as the native build (checked by `tests/unit/engine/kestrelWasm.test.ts`).
 

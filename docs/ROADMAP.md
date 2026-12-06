@@ -27,8 +27,8 @@ gantt
     Search + hand eval + UCI   :done, v2b, after v2a, 1d
     WASM + play & review       :done, v2c, after v2b, 1d
     section v3a
-    SPRT workflow + baseline   :v3t, after v2c, 3d
-    Search review + upgrades   :v3s, after v3t, 2w
+    SPRT workflow + baseline   :done, v3t, after v2c, 3d
+    Search review + upgrades   :done, v3s, after v3t, 2w
     section v3b
     Dataset pipeline           :v3d, after v3s, 1w
     NNUE training + inference  :v3n, after v3d, 4w
@@ -86,8 +86,8 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 - [x] Baseline match of v2 against Stockfish at a few `UCI_Elo` settings, to estimate Kestrel's rating (about 2340, `docs/RESULTS.md`)
 - [x] Search review against the foundations (reading plan step 2), real bugs fixed and SPRT-tested (fixes 1 to 3 kept; 4 and 5 rejected, `docs/RESULTS.md`)
 - [x] Search upgrades, one at a time, each kept only if its SPRT passes: aspiration windows, reverse futility pruning, futility pruning, late move pruning, static exchange evaluation, history gravity, capture history, continuation history, time management, singular extensions (all kept except capture and continuation history, rejected; time management kept as its variation, `docs/RESULTS.md`)
-- [x] Raise Kestrel's `ANALYSIS_DEPTH` in Review as far as about 400 ms per position allows (10 to 12: about 220 ms per position on average in WebAssembly, against 460 ms at depth 13; Play's evaluator uses the same depth)
-- [ ] Baseline match repeated at the end of v3a
+- [x] Raise Kestrel's `ANALYSIS_DEPTH` in Review as far as about 400 ms per position allows (10 to 12: about 220 to 240 ms per position on average in WebAssembly, against 450 to 460 ms at depth 13, `scripts/analysis-timing.mjs`; Play's evaluator uses the same depth)
+- [x] Baseline match repeated at the end of v3a (v2 and v3a at `UCI_Elo` 2100, 2400 and 2700: v3a scores 67 to 108 Elo more at each level, about 2635 against v2's 2470, `docs/RESULTS.md`)
 
 ### Tasks: v3b, self-trained NNUE
 
