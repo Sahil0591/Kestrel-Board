@@ -11,7 +11,11 @@ step() {
   shift
   echo
   echo "=== $name ==="
-  if ( set -euo pipefail; "$@" ); then
+  # A plain command, not an if condition or the left of ||: bash ignores set -e there, so a
+  # failing command in the middle of a step would be hidden by a passing last one.
+  ( set -euo pipefail; "$@" )
+  local rc=$?
+  if [ "$rc" -eq 0 ]; then
     echo "--- $name: ok"
   else
     echo "--- $name: FAILED"
