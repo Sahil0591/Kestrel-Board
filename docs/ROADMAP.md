@@ -99,7 +99,7 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 - [x] SPRT test vs the best v3a build, record Elo gain (network 1: passed `[0, 5]` in 336 games, about +345 Elo, `docs/RESULTS.md`)
 - [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round
 - [x] NNUE Kestrel in the browser (`kestrel.wasm` built with `simd128`, about 350 KB with its network; `ANALYSIS_DEPTH` stays 12: 318 ms per position on average, against 815 ms at depth 13 and 553 ms at depth 12 without SIMD)
-- [ ] Network upgrades: king buckets, output buckets, wider hidden layer
+- [ ] Network upgrades: king buckets, wider hidden layer (output buckets rejected for now, `docs/RESULTS.md`)
 - [ ] Baseline match repeated at the end of v3b
 
 ## v4: WDL predictor
