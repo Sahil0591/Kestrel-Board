@@ -140,6 +140,14 @@ flowchart LR
 
 Each loop moves the training data away from Stockfish and towards the engine's own understanding.
 
+**Generating the games:** `kestrel datagen OUT.txt [games] [nodes] [seed]` (`engine/src/datagen.rs`) plays games of Kestrel against itself, and `scripts/datagen.sh` runs one process per core but one, each with its own seed, then converts and shuffles the lines like the Lichess data.
+
+- **Openings:** 8 or 9 random legal moves from the starting position (so either side can be to move first); an opening is replaced when its score is beyond 1000 cp. Same seed, same games.
+- **Moves:** a search of 5,000 nodes per move (about depth 7), with the transposition table and histories cleared at the start of each game.
+- **Positions written:** as for the Lichess data, none in check, none where the search's best move is a capture or a promotion, none with a score beyond 3000 cp (so no mate scores). Each line carries the search score and the game's result, both from White's point of view.
+- **Game end:** checkmate, stalemate, threefold repetition, the fifty-move rule or insufficient material; adjudicated as won once the score stays at 2500 cp or more for the same side for 4 plies, as drawn from ply 160 once it stays within 10 cp of zero for 12 plies, and drawn at ply 400.
+- **Speed:** about 2,700 positions a second with 15 processes on the development laptop (about 100 positions per game), so 30 million positions take about 3 hours.
+
 ## 4. WDL predictor
 
 ```mermaid

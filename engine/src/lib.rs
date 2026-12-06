@@ -3,6 +3,7 @@
 pub mod bench;
 pub mod board;
 pub mod clock;
+pub mod datagen;
 pub mod eval;
 pub mod movegen;
 pub mod perft;

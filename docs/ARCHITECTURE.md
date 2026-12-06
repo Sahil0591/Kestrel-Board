@@ -216,6 +216,7 @@ Source layout in `engine/src/`:
 | `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |
 | `session.rs` | Browser bridge | `Session`: UCI for hosts without threads. A `go` runs in steps (`step`), one iterative-deepening iteration per step when it fits a 30 to 240 ms slice; a cut-off iteration is retried with a longer slice, the TT keeps its work. `stop` prints `bestmove` at once |
 | `wasm.rs` | Browser bridge | `wasm32` only: C ABI exports `kestrel_input_ptr`, `kestrel_input_capacity`, `kestrel_command(len)` and `kestrel_step()` over one `Session`; imports `env.kestrel_output(ptr, len)` and `env.kestrel_now_ms()`. Built as a `cdylib` without a bindings generator |
+| `datagen.rs` | (training) | `kestrel datagen`: self-play games at a fixed node budget from random openings, written as NNUE training lines (`docs/ML_PIPELINE.md`, section 3) |
 | `bench.rs` | kestrel bench | 12 fixed positions searched to depth 10 with cleared tables; prints `Bench: <nodes>` |
 
 Notes:
