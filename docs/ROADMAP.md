@@ -95,10 +95,10 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 - [x] Dataset pipeline (extract, filter, label) from the Lichess evaluation database (`scripts/make-dataset.sh`, `training/extract`: 253 million training positions)
 - [x] Train first network on CUDA with bullet (`training/trainer`, 40 superbatches in 7 minutes on the RTX 3050)
 - [x] Quantise + export weights, with a PyTorch checker (`kestrel_training.nnue`, `kestrel_training.check_nnue`)
-- [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`)
+- [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`): done except NEON (scalar on ARM for now)
 - [x] SPRT test vs the best v3a build, record Elo gain (network 1: passed `[0, 5]` in 336 games, about +345 Elo, `docs/RESULTS.md`)
 - [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round
-- [ ] NNUE Kestrel in the browser
+- [x] NNUE Kestrel in the browser (`kestrel.wasm` built with `simd128`, about 350 KB with its network; `ANALYSIS_DEPTH` stays 12: 318 ms per position on average, against 815 ms at depth 13 and 553 ms at depth 12 without SIMD)
 - [ ] Network upgrades: king buckets, output buckets, wider hidden layer
 - [ ] Baseline match repeated at the end of v3b
 

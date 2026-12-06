@@ -36,5 +36,5 @@ The same loops with AVX2 (`core::arch::x86_64`, 16 `i16` lanes: `_mm256_add_epi1
 ## 4. What this means for v3b
 
 1. The NNUE inner loops are written as small functions over `&[i16]` slices with a scalar version first (the reference) and then `simd128`, AVX2 and NEON versions behind `cfg` and target-feature checks.
-2. `web/` builds `kestrel.wasm` with `simd128` on, and `npm test` keeps checking it against the native bench, which now also checks that the SIMD and scalar evaluations match.
+2. `web/` builds `kestrel.wasm` with `simd128` on (done: `engine/.cargo/config.toml`; depth 12 in Review went from 553 to 318 ms per position on average), and `npm test` keeps checking it against the native bench, which now also checks that the SIMD and scalar evaluations match.
 3. After NNUE lands, `scripts/analysis-timing.mjs` is run again (with no match running) and `ANALYSIS_DEPTH` is set so the average stays under about 400 ms per position.
