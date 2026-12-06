@@ -21,6 +21,7 @@ These rules apply to every change in this repository, whether made by a person o
 | Keep a release build for matches | `bash scripts/save-build.sh` (copies it to `builds/kestrel-<short-hash>`, gitignored) |
 | SPRT of an engine change (needs fastchess and the book in `tools/`, see `docs/TESTING.md`) | `SPRT=1 OLD=builds/kestrel-<old>.exe bash scripts/engine-match.sh` (gainer bounds `[0, 10]` by default; non-regression: add `ELO0=-10 ELO1=0`) |
 | Baseline rating against Stockfish (optional, slow) | `STOCKFISH=tools/stockfish/stockfish-windows-x86-64-universal.exe bash scripts/baseline.sh` |
+| Time Kestrel's WebAssembly analysis per depth (to choose `ANALYSIS_DEPTH`) | `node scripts/analysis-timing.mjs` (`docs/TESTING.md`) |
 | Engine strength match, quick (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |
 | Training checks | `cd training && pip install -e ".[dev]" && pytest` |
 

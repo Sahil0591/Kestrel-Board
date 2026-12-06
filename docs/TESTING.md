@@ -72,6 +72,14 @@ STOCKFISH=tools/stockfish/stockfish-windows-x86-64-universal.exe [NEW=builds/kes
 
 Plays a Kestrel build against Stockfish 19 limited with `UCI_LimitStrength` at `UCI_Elo` 1500, 1800 and 2100 (`LEVELS`), 400 games each (`GAMES`), same time control, hash, book and pairing as the SPRT. The scores against the three levels give a rough rating on Stockfish's `UCI_Elo` scale, recorded in [RESULTS.md](RESULTS.md). It is only rough: Stockfish calibrates `UCI_Elo` at a longer time control than 8+0.08, so the number is for tracking progress between Kestrel versions, not a rating to quote elsewhere. It is repeated at the start of v3a, the end of v3a and the end of v3b, so the README can show progress. v2 already scored 80% against the 2100 level, so the later repeats add `LEVELS="2100 2400 2700"` and play the earlier build too, so the estimate comes from matches near 50%.
 
+## Analysis depth timing
+
+```bash
+node scripts/analysis-timing.mjs [depths] [wasm]
+```
+
+Times the Kestrel WebAssembly module (default `web/public/engine/kestrel.wasm`) in Node at each depth (default `10,11,12,13`): 284 positions from four self-play games (depth 6, from four book openings), analysed one after another with one `go depth` each, as Review does. It prints the average, median, 90th percentile and maximum per position. Kestrel's `ANALYSIS_DEPTH` (`web/src/engine/profiles.ts`) is the deepest depth whose average stays under about 400 ms. Run it with nothing else heavy running: a match in the background makes every number two to three times larger.
+
 ## Older quick check
 
 `scripts/engine-match.sh` without `SPRT=1` keeps its original behaviour: a short match (`GAMES`, default 20, at `TC`, default `10+0.1`) of the current tree against `OLD=<build>` or a strength-limited `STOCKFISH=<path>`, with fastchess or cutechess-cli.
