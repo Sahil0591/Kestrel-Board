@@ -122,6 +122,7 @@ cd ../ && .venv/Scripts/python -m kestrel_training.nnue export ../data/nets/net1
 - **The learning rate** decays along a cosine from 0.001 to 0.001 x 0.3^5 by the last superbatch. A run of one superbatch therefore trains at the final, tiny rate and learns almost nothing; use at least a few superbatches even for quick tests.
 - **`kestrel_training.nnue`** reads bullet's `quantised.bin`, writes the `.nnue` file and evaluates positions in integers exactly as the engine does (the reference). Its contract tests pin the worked example, the file layout and the integer formula.
 - **`kestrel_training.check_nnue`** compares, on a list of positions, the float network from bullet's `raw.bin` (computed with PyTorch) with the integer reference (a few centipawns of quantisation error is expected; more than 25 fails), and with `--engine` the engine's `eval` command with the reference (must be identical). On network 1: mean difference 4.7 cp, maximum 18 cp, engine identical on 400 of 400 validation positions.
+- **Validation loss:** bullet ignores its test set ("Validation data not currently implemented"), so `python -m kestrel_training.validate ../data/lichess-evals/valid.bin CHECKPOINT...` computes it on the GPU from each checkpoint's float weights (`valid.bin` holds positions never trained on). Network 1 (40 superbatches): 0.006448. Network 1b, the same network trained for 120 superbatches (22 minutes): 0.006558 after 40, 0.006452 after 80 and 0.006400 after 120, so three times the training still improves on unseen positions rather than overfitting.
 - **Checking bullet's feature indexing:** the float network's loss on training positions, computed with our contract's indexing, matched the loss bullet reported (0.0053 against 0.0055); a different indexing would not fit the targets at all.
 
 ## 3. Self-play loop
@@ -174,6 +175,7 @@ The Python package `kestrel_training` in `training/src/` holds the NNUE export a
 | `training/trainer/` (Rust, bullet) | Training the NNUE on CUDA (section 2) |
 | `nnue.py` | The network contract in Python: `.nnue` export and the integer reference evaluation (section 2) |
 | `check_nnue.py` | Checks an exported network against bullet's float weights (PyTorch) and the engine (section 2) |
+| `validate.py` | Validation loss of bullet checkpoints on a bulletformat file (PyTorch, GPU) |
 | `wdl.py` | WDL predictor (section 4, v4) |
 
 ## 6. What gets measured
