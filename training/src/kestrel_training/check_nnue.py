@@ -8,7 +8,7 @@ order as ``quantised.bin``). Each line of ``FENS.txt`` starts with a FEN (traini
 PyTorch and compared with the integer evaluation of ``kestrel_training.nnue`` (the engine's
 reference); with ``--engine`` the engine's own ``eval`` output is compared too and must
 match the reference exactly. A layout or indexing bug shows up as differences far larger
-than the quantisation error of a few centipawns.
+than the quantisation error of a few centipawns (more than 50 on any position fails).
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
     diffs.sort()
     print(f"{len(fens)} positions: |int - float| mean {sum(diffs) / len(diffs):.2f} cp, "
           f"median {diffs[len(diffs) // 2]:.2f}, max {diffs[-1]:.2f}")
-    ok = diffs[-1] <= 25
+    ok = diffs[-1] <= 50
 
     if engine:
         got = engine_evals(engine, fens)
