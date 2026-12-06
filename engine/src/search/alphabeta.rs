@@ -287,6 +287,10 @@ impl Searcher {
             self.pv_len[ply] = ply;
             if score < s_beta {
                 singular_move = tt_move;
+                #[cfg(test)]
+                {
+                    self.singular_extensions += 1;
+                }
             }
         }
 
@@ -1044,7 +1048,9 @@ mod tests {
         assert_eq!(s.pv_table[1][1], take);
         assert_eq!(plain.pv_table[1][1], take);
         assert!(s.stack[1].excluded.is_null());
-        // The verification search and the extension cost extra nodes.
-        assert!(s.nodes > plain.nodes, "{} vs {}", s.nodes, plain.nodes);
+        // The capture is extended only where the singular test may run. (Node counts are no
+        // guide: the extension changes move ordering below, which can save as many nodes.)
+        assert_eq!(plain.singular_extensions, 0);
+        assert!(s.singular_extensions > 0);
     }
 }

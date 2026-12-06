@@ -301,6 +301,9 @@ pub struct Searcher {
     pub(crate) skill: u8,
     // Per-iteration state.
     pub(crate) nodes: u64,
+    /// Moves given a singular extension (tests only: the release build does not count them).
+    #[cfg(test)]
+    pub(crate) singular_extensions: u64,
     pub(crate) seldepth: usize,
     pub(crate) aborted: bool,
     pub(crate) deadline: Option<f64>,
@@ -353,6 +356,8 @@ impl Searcher {
             evaluator,
             skill: MAX_SKILL,
             nodes: 0,
+            #[cfg(test)]
+            singular_extensions: 0,
             seldepth: 0,
             aborted: false,
             deadline: None,
