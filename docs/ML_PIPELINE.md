@@ -150,6 +150,7 @@ Each loop moves the training data away from Stockfish and towards the engine's o
 - **Speed:** about 2,700 positions a second with 15 processes on the development laptop (about 100 positions per game), so 30 million positions take about 3 hours. The first run, `GAMES=33334 SEED=1001 bash scripts/datagen.sh` (15 processes), took 4 hours 50 minutes for 500,010 games and 50.6 million positions: about 101 positions a game, 37% won by White, 24% drawn, 39% won by Black.
 - **Network 3:** `cat` of the Lichess `train.bin` and `selfplay.bin`, shuffled with `bullet-utils shuffle`, trained with `wdl = 0` like network 1b, since the Lichess positions carry no results.
 - **Second round:** network 3 played `GAMES=16667 SEED=2001` (23.1 million positions, about 92 a game, 2.5 hours) and then `GAMES=19500 SEED=2101` (27.0 million, 2.7 hours), each into its own directory, for 100.8 million self-play positions in all. **Network 4** is network 3's recipe on the Lichess positions shuffled together with all of them (354 million in all, 21 minutes); on 400 self-play positions it differs from the integer reference by 7.4 cp on average (maximum 26).
+- **Network 4b:** self-play positions only, the 100.8 million from both rounds (network 1b's 50.6 million, then `GAMES=16667 SEED=2001` and `GAMES=19500 SEED=2101` with network 3), shuffled, trained for 80 superbatches with `wdl = 0.3`, since self-play positions carry their game's result. On 400 self-play positions it differs from the integer reference by 11.1 cp on average (maximum 31).
 
 ## 4. WDL predictor
 

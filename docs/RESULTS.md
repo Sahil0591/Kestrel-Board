@@ -53,6 +53,7 @@ At the end of v3a both builds played 2100, 2400 and 2700, one after the other. E
 | 2026-12-06 | Network 2 variation: 4 output buckets | `8299dc3` (1270915) | `e7aa33d` (1179446) | [0, 5] | 2444 | 710 / 883 / 851 | -20.1 +/- 10.3 | -27.0 +/- 13.8 | -2.97 | rejected |
 | 2026-12-06 | Network 3: network 1b's recipe on the Lichess positions plus 50.6 million self-play positions | `ecdd563` (1386687) | `e7aa33d` (1179446) | [0, 5] | 1174 | 431 / 464 / 279 | +45.2 +/- 13.8 | +66.0 +/- 19.9 | 2.97 | passed |
 | 2026-12-07 | Network 4: network 3's recipe with 100.8 million self-play positions (50.2 million more, from network 3's games) | `0943cd9` (1437178) | `ecdd563` (1386687) | [0, 5] | 4838 | 1624 / 1766 / 1448 | +12.6 +/- 7.2 | +17.2 +/- 9.8 | 2.94 | passed |
+| 2026-12-07 | Network 4b: self-play positions only (100.8 million), 80 superbatches, wdl 0.3 | `0409409` (1011453) | `0943cd9` (1437178) | [0, 5] | 1934 | 745 / 613 / 576 | +30.4 +/- 12.0 | +39.6 +/- 15.5 | 2.95 | passed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
@@ -71,5 +72,7 @@ Output buckets (network 2: a separate output layer for each range of piece count
 Network 3 adds Kestrel's own games to the training data: 50.6 million positions from 500,000 self-play games at 5,000 nodes a move, shuffled into the 253 million Lichess positions, otherwise trained exactly like network 1b. Its loss on the Lichess validation set was slightly worse (0.006428 against 0.006400), yet it won by about 45 Elo, the clearest sign yet that the positions Kestrel meets in play matter more than a better fit to Stockfish's evaluations of human games.
 
 Network 4 doubles the self-play share: network 3 played 50.2 million more positions in two runs, and the same recipe on all 354 million positions gained about 13 Elo over network 3, a smaller step than the first 50 million gave.
+
+Network 4b drops the Lichess positions altogether: trained only on the 100.8 million self-play positions, for 80 superbatches and with 30% of each target taken from the game's result (which the Lichess positions lack), it beat network 4 by about 30 Elo. From here on every network is trained on self-play data alone.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
