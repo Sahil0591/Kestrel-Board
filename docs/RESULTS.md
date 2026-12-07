@@ -55,6 +55,9 @@ At the end of v3a both builds played 2100, 2400 and 2700, one after the other. E
 | 2026-12-07 | Network 4: network 3's recipe with 100.8 million self-play positions (50.2 million more, from network 3's games) | `0943cd9` (1437178) | `ecdd563` (1386687) | [0, 5] | 4838 | 1624 / 1766 / 1448 | +12.6 +/- 7.2 | +17.2 +/- 9.8 | 2.94 | passed |
 | 2026-12-07 | Network 4b: self-play positions only (100.8 million), 80 superbatches, wdl 0.3 | `0409409` (1011453) | `0943cd9` (1437178) | [0, 5] | 1934 | 745 / 613 / 576 | +30.4 +/- 12.0 | +39.6 +/- 15.5 | 2.95 | passed |
 | 2026-12-07 | Network 5: 256 hidden neurons, network 4b's data and recipe | `417f3c0` (1210590) | `0409409` (1011453) | [0, 5] | 1296 | 488 / 477 / 331 | +42.3 +/- 13.5 | +60.0 +/- 18.9 | 2.96 | passed |
+| 2026-12-07 | Network 6: 4 king buckets (contract version 3), network 4b's data and recipe | `c453045` (1101095) | `0409409` (1011453) | [0, 5] | 3140 | 1014 / 975 / 1151 | -15.2 +/- 9.2 | -20.2 +/- 12.2 | -2.94 | failed |
+| 2026-12-08 | No reverse futility pruning with only pawns and king to move (non-regression) | `c79f69a` (1201822) | `417f3c0` (1210590) | [-5, 0] | 30000 | 8898 / 12057 / 9045 | -1.7 +/- 2.4 | -2.8 +/- 3.9 | -0.31 | inconclusive, not kept |
+| 2026-12-08 | Network 8: network 5's recipe on all 137.6 million self-play positions | `35bb232` (977556) | `c79f69a` (1201822) | [0, 5] | 2296 | 809 / 838 / 649 | +24.3 +/- 10.2 | +34.0 +/- 14.2 | 2.96 | passed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
@@ -77,5 +80,11 @@ Network 4 doubles the self-play share: network 3 played 50.2 million more positi
 Network 4b drops the Lichess positions altogether: trained only on the 100.8 million self-play positions, for 80 superbatches and with 30% of each target taken from the game's result (which the Lichess positions lack), it beat network 4 by about 30 Elo. From here on every network is trained on self-play data alone.
 
 Network 5 doubles the hidden layer to 256 on network 4b's recipe and gained about 42 Elo, although it searches about 10% fewer nodes a second. In WebAssembly it is slower still (755 ms a position on average at depth 12 against 359 ms for network 4b), so Kestrel's `ANALYSIS_DEPTH` drops from 12 to 11 (284 ms).
+
+Network 6 adds 4 king buckets (contract version 3: one set of input weights per bucket of the own king's square) on network 4b's recipe and lost about 15 Elo. Its variation is network 6c, 160 superbatches at 256 hidden neurons, still to be played.
+
+With network 6c the search missed the mate in two of the contract test `finds_mate_in_two` (7k/8/8/8/8/8/R7/1R4K1 w) until depth 7: after the quiet rook move the defender has a lone king, the network rates the position only about +4 pawns for White, and reverse futility pruning returned that static eval at the lone king's node. The guard that skips reverse futility pruning when the side to move has only pawns and king (`c79f69a`) ran to the 30,000-game cap without a verdict, at -1.7 +/- 2.4 Elo, so it is not kept; a narrower guard (a lone king only) is queued as its variation.
+
+Network 8 is network 5's design and recipe on all three self-play rounds (137.6 million positions, the last 36.9 million from network 5's own games) and gained about 24 Elo. Both builds in its match carried the reverse futility guard, which is not kept, so the commit on `v3-nnue` is the same network on network 5's search (bench 890718).
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
