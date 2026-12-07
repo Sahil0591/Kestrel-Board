@@ -52,6 +52,7 @@ At the end of v3a both builds played 2100, 2400 and 2700, one after the other. E
 | 2026-12-06 | Network 2: 8 output buckets by piece count, same data, 120 superbatches | `5a1b176` (1548251) | `e7aa33d` (1179446) | [0, 5] | 2956 | 896 / 1032 / 1028 | -15.5 +/- 9.0 | -21.6 +/- 12.5 | -2.95 | failed |
 | 2026-12-06 | Network 2 variation: 4 output buckets | `8299dc3` (1270915) | `e7aa33d` (1179446) | [0, 5] | 2444 | 710 / 883 / 851 | -20.1 +/- 10.3 | -27.0 +/- 13.8 | -2.97 | rejected |
 | 2026-12-06 | Network 3: network 1b's recipe on the Lichess positions plus 50.6 million self-play positions | `ecdd563` (1386687) | `e7aa33d` (1179446) | [0, 5] | 1174 | 431 / 464 / 279 | +45.2 +/- 13.8 | +66.0 +/- 19.9 | 2.97 | passed |
+| 2026-12-07 | Network 4: network 3's recipe with 100.8 million self-play positions (50.2 million more, from network 3's games) | `0943cd9` (1437178) | `ecdd563` (1386687) | [0, 5] | 4838 | 1624 / 1766 / 1448 | +12.6 +/- 7.2 | +17.2 +/- 9.8 | 2.94 | passed |
 
 Review fix 4 has no parameter to vary, so its one failure rejects it: search keeps scoring any earlier occurrence of a position as a draw. The later builds had been made on top of it, so they were rebuilt without it (new hashes, same benches) and their SPRTs restarted from zero.
 
@@ -68,5 +69,7 @@ NNUE network 1 (`(768 -> 128)x2 -> 1`, trained on 253 million positions from the
 Output buckets (network 2: a separate output layer for each range of piece counts, contract version 2) are rejected. With 8 buckets the network fit the validation positions better than network 1b (loss 0.006305 against 0.006400), and better in every piece-count range, and the engine matched the reference on 400 of 400 positions, yet it lost about 15 Elo; its variation with 4 buckets (loss 0.006348) lost about 20. The bucketed networks' evaluations differ from network 1b's by 18 to 45 cp on average, so the Lichess validation set, Stockfish's evaluations of positions from human games, does not predict playing strength well at this point. The code is kept on the local branch `exp/output-buckets` (`8299dc3`) to retry once self-play data is in the training mix.
 
 Network 3 adds Kestrel's own games to the training data: 50.6 million positions from 500,000 self-play games at 5,000 nodes a move, shuffled into the 253 million Lichess positions, otherwise trained exactly like network 1b. Its loss on the Lichess validation set was slightly worse (0.006428 against 0.006400), yet it won by about 45 Elo, the clearest sign yet that the positions Kestrel meets in play matter more than a better fit to Stockfish's evaluations of human games.
+
+Network 4 doubles the self-play share: network 3 played 50.2 million more positions in two runs, and the same recipe on all 354 million positions gained about 13 Elo over network 3, a smaller step than the first 50 million gave.
 
 Result words: **passed** (gainer accepted, or non-regression accepted), **failed** (rejected), **rejected** (failed, and its one parameter variation failed too, so the idea is dropped).
