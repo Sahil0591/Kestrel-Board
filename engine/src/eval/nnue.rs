@@ -1,5 +1,5 @@
 //! NNUE evaluation (v3b): version 1 of the network contract in `docs/ML_PIPELINE.md`
-//! (section 2), `(768 -> 128)x2 -> 1` with SCReLU, quantised with `QA = 255`, `QB = 64` and
+//! (section 2), `(768 -> HIDDEN)x2 -> 1` (256 hidden neurons) with SCReLU, quantised with `QA = 255`, `QB = 64` and
 //! scale 400. The reasoning is in `docs/research/4-nnue.md`.
 //!
 //! Each perspective (White, Black) has an accumulator: the first layer's output, the bias plus
@@ -16,7 +16,7 @@ use crate::board::{Board, Color, Move, PieceType, Square};
 /// Inputs per perspective: 2 colours x 6 piece types x 64 squares.
 pub const INPUTS: usize = 768;
 /// Hidden neurons per perspective.
-pub const HIDDEN: usize = 128;
+pub const HIDDEN: usize = 256;
 /// Quantisation of the first layer.
 pub const QA: i32 = 255;
 /// Quantisation of the output weights.
@@ -27,7 +27,7 @@ pub const SCALE: i32 = 400;
 pub const MAGIC: &[u8; 8] = b"KSTRLNN1";
 const HEADER: usize = 16;
 const BODY: usize = 2 * (INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN + 1);
-/// Size of a version 1 `.nnue` file with 128 hidden neurons.
+/// Size of a version 1 `.nnue` file with [`HIDDEN`] hidden neurons.
 pub const FILE_SIZE: usize = (HEADER + BODY).div_ceil(64) * 64;
 
 /// The network embedded in the engine.
@@ -413,7 +413,7 @@ mod tests {
     #[test]
     fn embedded_network_loads() {
         assert_eq!(EMBEDDED.len(), FILE_SIZE);
-        assert_eq!(FILE_SIZE, 197_440);
+        assert_eq!(FILE_SIZE, 394_816);
         Network::embedded();
     }
 
@@ -424,7 +424,7 @@ mod tests {
             Network::from_bytes(&data[..FILE_SIZE - 64]),
             Err(NnueError::BadLength(_))
         ));
-        data[8] = 64;
+        data[8..12].copy_from_slice(&64u32.to_le_bytes());
         assert_eq!(
             Network::from_bytes(&data).err(),
             Some(NnueError::BadHiddenSize(64))
