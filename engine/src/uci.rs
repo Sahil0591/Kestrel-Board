@@ -126,6 +126,12 @@ impl UciEngine {
                 bench::run(depth, out);
             }
             "d" => out(&format!("info string fen {}", self.board.to_fen())),
+            // Not UCI: the static evaluation of the current position, in centipawns from the
+            // side to move's view, for checking the network against `training/`.
+            "eval" => {
+                let board = self.board.clone();
+                out(&format!("eval {}", self.searcher.evaluate(&board)));
+            }
             "quit" => return Control::Quit,
             // `stop` without a running search, `ponderhit`, `debug` and unknown commands.
             _ => {}

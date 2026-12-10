@@ -12,6 +12,8 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# The NNUE checker; install the CUDA build from the PyTorch index (docs/ML_PIPELINE.md).
+check = ["torch"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

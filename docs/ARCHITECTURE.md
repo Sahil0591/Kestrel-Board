@@ -59,7 +59,7 @@ The engine runs inside a **Web Worker** so long searches never freeze the page.
 | `web/src/lib/graph.ts` | Review graph geometry: ply to x, click to ply, win% to y, line path |
 | `web/src/engine/adapter.ts` | Engine-agnostic UCI adapter over `postMessage`: handshake, `analyse` (`go infinite`) and `search` (`go depth / movetime / nodes`) of a FEN, stop, drop stale output, `setOption` and `newGame` queued behind a running search with an `isready` / `readyok` sync before the next `go` |
 | `web/src/engine/evaluator.ts` | `PositionEvaluator`: evaluates positions one at a time at a fixed depth, each to completion, cached per FEN (score and best move, never the PV) |
-| `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH` (Stockfish 14, Kestrel 12), `PLAY_BOT_ENGINE` and `PLAY_EVALUATOR_ENGINE` (Kestrel), `ANALYSIS_ENGINE_DEFAULT` (Stockfish) |
+| `web/src/engine/profiles.ts` | Which engine does what: `EngineKind` (`stockfish`, `kestrel`), `createEngineWorker`, `botSettings(kind, level)`, `ANALYSIS_DEPTH` (Stockfish 14, Kestrel 11), `PLAY_BOT_ENGINE` and `PLAY_EVALUATOR_ENGINE` (Kestrel), `ANALYSIS_ENGINE_DEFAULT` (Stockfish) |
 | `web/src/engine/kestrel.ts`, `kestrel.worker.ts`, `kestrelHost.ts`, `kestrelUrl.ts` | Kestrel in the browser: module worker factory, the worker (queues commands until the module is loaded), the WebAssembly host (writes a UCI line into the module, reads output lines through an import, schedules search steps with `setTimeout`) and the `.wasm` URL |
 | `web/src/engine/stockfish.ts` | Worker factory for Stockfish 19 lite (single-threaded WASM, served from `/engine/`) |
 | `web/src/lib/settings.ts` | "Analysis engine" setting for Live and Review (`kestrel-board:analysis-engine`) and Review's Engine moves switch (`kestrel-board:review-engine-moves`) in `localStorage` |
@@ -108,7 +108,7 @@ Notes:
 
 ## 3. Play mode (play the bot)
 
-Play (`#/play`) runs two engine workers: the **bot** (strength limited, `Skill Level` plus a movetime from `botSettings`) and the **evaluator** (full strength, fixed depth `ANALYSIS_DEPTH`). The evaluator feeds the eval bar, the Evaluation block and the feedback; the bot only produces moves. Both are always Kestrel (`PLAY_BOT_ENGINE`, `PLAY_EVALUATOR_ENGINE` in `engine/profiles.ts`): the bot with `Skill Level` 1 to 8 and `go depth <level> movetime 1000` (level 8: `go movetime 1000`), the evaluator at depth 12.
+Play (`#/play`) runs two engine workers: the **bot** (strength limited, `Skill Level` plus a movetime from `botSettings`) and the **evaluator** (full strength, fixed depth `ANALYSIS_DEPTH`). The evaluator feeds the eval bar, the Evaluation block and the feedback; the bot only produces moves. Both are always Kestrel (`PLAY_BOT_ENGINE`, `PLAY_EVALUATOR_ENGINE` in `engine/profiles.ts`): the bot with `Skill Level` 1 to 8 and `go depth <level> movetime 1000` (level 8: `go movetime 1000`), the evaluator at depth 11.
 
 ```mermaid
 sequenceDiagram
@@ -117,11 +117,11 @@ sequenceDiagram
     participant V as Evaluator (Web Worker)
     participant B as Bot (Web Worker)
 
-    A->>V: position before / go depth 12
+    A->>V: position before / go depth 11
     V-->>A: Score before (while the player thinks)
     U->>A: Makes a move
     A-->>U: "Checking your move..."
-    A->>V: position after / go depth 12
+    A->>V: position after / go depth 11
     A->>B: position after / go depth + movetime (strength)
     V-->>A: Score after
     A->>A: Win% drop from the player's point of view
@@ -180,9 +180,11 @@ flowchart TB
     AB --> TT[("Transposition table")]
     AB --> QS["Quiescence search"]
     AB --> GEN["Move generation"]
-    QS --> EVAL["Evaluator trait"]
+    AB --> EVAL["Evaluator trait<br/>told of every make and unmake"]
+    QS --> EVAL
+    EVAL --> NNUE["v3b: NNUE (default)<br/>lazy accumulator stack, SIMD"]
     EVAL --> HCE["v2: hand-crafted<br/>tapered material + PSTs"]
-    EVAL --> NNUE["v3: NNUE<br/>incremental accumulator"]
+    NNUE --> NET[("Embedded network<br/>engine/nets/kestrel.nnue")]
     GEN --> POS
     SEARCH -->|info / bestmove| UCI
     BENCH["kestrel bench"] --> SEARCH
@@ -193,7 +195,7 @@ Source layout in `engine/src/`:
 
 | Module | Diagram box | What it does |
 |---|---|---|
-| `uci.rs` | UCI front end | `UciEngine`: a line-oriented state machine (`handle_line` answers `uci`, `isready`, `ucinewgame`, `setoption`, `position`, `bench`, `quit` and returns `Control::Go` for `go`; `run_search` runs it). `run` is the native stdin loop: searches run on a scoped thread so `stop`, `isready` and `quit` are answered while searching. Options: `Hash` (1 to 256 MB, default 16), `Threads` (fixed at 1), `Skill Level` (1 to 8, default 8) |
+| `uci.rs` | UCI front end | `UciEngine`: a line-oriented state machine (`handle_line` answers `uci`, `isready`, `ucinewgame`, `setoption`, `position`, `bench`, `quit`, and the non-UCI `d` (prints the FEN) and `eval` (prints `eval <cp>`, the static evaluation, used by `training/`'s checker), and returns `Control::Go` for `go`; `run_search` runs it). `run` is the native stdin loop: searches run on a scoped thread so `stop`, `isready` and `quit` are answered while searching. Options: `Hash` (1 to 256 MB, default 16), `Threads` (fixed at 1), `Skill Level` (1 to 8, default 8) |
 | `board/mod.rs` | Board | `Board`: bitboards per piece type and colour, mailbox, side to move, castling, en passant, move counters, incremental Zobrist hash; make and unmake (internal undo stack), null moves, check detection, insufficient material, repetition count (looks back only `halfmove_clock` plies and never past a null move) |
 | `board/types.rs`, `board/bitboard.rs`, `board/moves.rs` | Board | `Square`, `Color`, `PieceType`, `Piece`, `CastlingRights`; `Bitboard` (u64 newtype, popcount, lsb iteration); `Move` (16 bits: from, to, 4 flag bits; UCI output such as `e7e8q`, castling as `e1g1`) |
 | `board/fen.rs` | Board | FEN parsing with `FenError`, FEN printing |
@@ -208,11 +210,13 @@ Source layout in `engine/src/`:
 | `search/see.rs` | Static exchange evaluation | `see_ge(board, move, threshold)`: whether a move wins at least `threshold` cp when both sides recapture on the target square with their least valuable attacker (swap algorithm with x-rays, early exit). Values pawn 100, knight and bishop 300, rook 500, queen 900, king 20000 |
 | `search/time.rs` | Time management | `TimeManager`, shared by `search` and the browser `Session`: the hard deadline from `Limits::time_budget` and, after each completed iteration, whether another may start (best-move stability and score-drop scaling for clock-based `go`) |
 | `search/tt.rs` | Transposition table | One slot per entry, depth-preferred replacement with ageing, ply-relative mate scores, size from the `Hash` option |
-| `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait (side to move's view); `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus |
-| `eval/nnue.rs` | Evaluation | Placeholder for NNUE (v3) |
+| `eval/mod.rs`, `eval/hce.rs` | Evaluation | `Evaluator` trait: `evaluate` (side to move's view), plus `reset` at the root and `make_move`, `unmake_move` and `make_null_move` hooks that the search calls through `Searcher::make`, `unmake`, `make_null` and `unmake_null`; `Hce`: PeSTO material and piece-square tables tapered by game phase, plus a small tempo bonus (kept for tests and comparison) |
+| `eval/nnue.rs` | Evaluation | `Network`: reads a version 1 `.nnue` file (contract in `docs/ML_PIPELINE.md`), embedded with `include_bytes!` from `engine/nets/kestrel.nnue` and parsed once (`OnceLock`); `Nnue`: the default evaluator. It keeps one entry per ply with the features the move changed (at most two off and two on) and brings the accumulators up to date only when a position is evaluated, from the deepest computed entry below; a null move pushes an empty change |
+| `eval/simd.rs` | Evaluation | The two inner loops with a scalar reference: the SCReLU output (`screlu_dot`, SSE2 on every x86-64, AVX2 when the CPU has it, `simd128` in WebAssembly, which `engine/.cargo/config.toml` turns on for every `wasm32-unknown-unknown` build) and the accumulator update (the compiler's vectorisation, also built for AVX2) |
 | `clock.rs` | Searcher | `now_ms`: `Instant` natively, the host import `env.kestrel_now_ms` (`performance.now()`) in WASM |
 | `session.rs` | Browser bridge | `Session`: UCI for hosts without threads. A `go` runs in steps (`step`), one iterative-deepening iteration per step when it fits a 30 to 240 ms slice; a cut-off iteration is retried with a longer slice, the TT keeps its work. `stop` prints `bestmove` at once |
 | `wasm.rs` | Browser bridge | `wasm32` only: C ABI exports `kestrel_input_ptr`, `kestrel_input_capacity`, `kestrel_command(len)` and `kestrel_step()` over one `Session`; imports `env.kestrel_output(ptr, len)` and `env.kestrel_now_ms()`. Built as a `cdylib` without a bindings generator |
+| `datagen.rs` | (training) | `kestrel datagen`: self-play games at a fixed node budget from random openings, written as NNUE training lines (`docs/ML_PIPELINE.md`, section 3) |
 | `bench.rs` | kestrel bench | 12 fixed positions searched to depth 10 with cleared tables; prints `Bench: <nodes>` |
 
 Notes:

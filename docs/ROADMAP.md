@@ -91,15 +91,15 @@ Read each step before building it. Stockfish (GPLv3, like Kestrel) is a referenc
 
 ### Tasks: v3b, self-trained NNUE
 
-- [ ] Reading notes for steps 4 and 5; the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
-- [ ] Dataset pipeline (extract, filter, label) from the Lichess evaluation database
-- [ ] Train first network on CUDA with bullet
-- [ ] Quantise + export weights, with a PyTorch checker
-- [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`)
-- [ ] SPRT test vs the best v3a build, record Elo gain
-- [ ] Self-play data generation (`kestrel datagen`) and the first self-play retraining round
-- [ ] NNUE Kestrel in the browser
-- [ ] Network upgrades: king buckets, output buckets, wider hidden layer
+- [x] Reading notes for steps 4 and 5 ([docs/research/4-nnue.md](research/4-nnue.md), [docs/research/5-browser-speed.md](research/5-browser-speed.md)); the network contract (features, quantisation, `.nnue` format) in `docs/ML_PIPELINE.md`
+- [x] Dataset pipeline (extract, filter, label) from the Lichess evaluation database (`scripts/make-dataset.sh`, `training/extract`: 253 million training positions)
+- [x] Train first network on CUDA with bullet (`training/trainer`, 40 superbatches in 7 minutes on the RTX 3050)
+- [x] Quantise + export weights, with a PyTorch checker (`kestrel_training.nnue`, `kestrel_training.check_nnue`)
+- [ ] Incremental accumulator in the engine, SIMD (AVX2, NEON, WebAssembly `simd128`): done except NEON (scalar on ARM for now)
+- [x] SPRT test vs the best v3a build, record Elo gain (network 1: passed `[0, 5]` in 336 games, about +345 Elo, `docs/RESULTS.md`)
+- [x] Self-play data generation (`kestrel datagen`) and self-play retraining: three rounds, 137.6 million positions; network 8, trained on them alone, is the best network (`docs/RESULTS.md`)
+- [x] NNUE Kestrel in the browser (`kestrel.wasm` built with `simd128`, about 350 KB with its network; `ANALYSIS_DEPTH` stayed 12: 318 ms per position on average, against 815 ms at depth 13 and 553 ms at depth 12 without SIMD; with network 5's 256 hidden neurons, about 545 KB, it drops to 11: 284 ms, against 755 ms at depth 12)
+- [ ] Network upgrades: king buckets (network 6 failed, its variation still to play), wider hidden layer (done: network 5, 256 hidden; output buckets rejected for now, one retry still to play, `docs/RESULTS.md`)
 - [ ] Baseline match repeated at the end of v3b
 
 ## v4: WDL predictor

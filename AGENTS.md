@@ -23,7 +23,9 @@ These rules apply to every change in this repository, whether made by a person o
 | Baseline rating against Stockfish (optional, slow) | `STOCKFISH=tools/stockfish/stockfish-windows-x86-64-universal.exe bash scripts/baseline.sh` |
 | Time Kestrel's WebAssembly analysis per depth (to choose `ANALYSIS_DEPTH`) | `node scripts/analysis-timing.mjs` (`docs/TESTING.md`) |
 | Engine strength match, quick (optional, needs fastchess or cutechess-cli) | `OLD=path/to/old/kestrel bash scripts/engine-match.sh` or `STOCKFISH=path bash scripts/engine-match.sh` |
-| Training checks | `cd training && pip install -e ".[dev]" && pytest` |
+| Training checks | `cd training && pip install -e ".[dev]" && pytest`, and `cd training/extract && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Self-play training data (one process per core but one; see `docs/ML_PIPELINE.md`, section 3) | `GAMES=1000 bash scripts/datagen.sh` |
+| Build the NNUE training set (streams about 22.5 GB from Lichess, writes about 8 GB to `data/`, about an hour; needs bullet built in `tools/bullet`, see `docs/ML_PIPELINE.md`) | `bash scripts/make-dataset.sh` |
 
 ## Commits
 

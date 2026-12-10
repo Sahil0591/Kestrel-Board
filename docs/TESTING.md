@@ -78,7 +78,7 @@ Plays a Kestrel build against Stockfish 19 limited with `UCI_LimitStrength` at `
 node scripts/analysis-timing.mjs [depths] [wasm]
 ```
 
-Times the Kestrel WebAssembly module (default `web/public/engine/kestrel.wasm`) in Node at each depth (default `10,11,12,13`): 284 positions from four self-play games (depth 6, from four book openings), analysed one after another with one `go depth` each, as Review does. It prints the average, median, 90th percentile and maximum per position. Kestrel's `ANALYSIS_DEPTH` (`web/src/engine/profiles.ts`) is the deepest depth whose average stays under about 400 ms. Run it with nothing else heavy running: a match in the background makes every number two to three times larger.
+Times the Kestrel WebAssembly module (default `web/public/engine/kestrel.wasm`) in Node at each depth (default `10,11,12,13`): 284 positions from four self-play games (depth 6, from four book openings), analysed one after another with one `go depth` each, as Review does. It prints the average, median, 90th percentile and maximum per position. Kestrel's `ANALYSIS_DEPTH` (`web/src/engine/profiles.ts`) is the deepest depth whose average stays under about 400 ms. With NNUE (v3b) and `simd128`: depth 10 59 ms, 11 148 ms, 12 318 ms, 13 815 ms on average, so the depth stayed 12. With network 5 (256 hidden neurons): depth 11 284 ms, 12 755 ms, so the depth is 11. Run it with nothing else heavy running: a match in the background makes every number two to three times larger.
 
 ## Older quick check
 

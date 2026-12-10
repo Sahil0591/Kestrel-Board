@@ -52,10 +52,10 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 
 | Part | Technology |
 |---|---|
-| Engine | Rust, no dependencies: bitboards with magic move generation, alpha-beta PVS search (aspiration windows; reverse futility, futility, late move and SEE pruning; history gravity; singular extensions; adaptive time management), hand-crafted tapered eval, UCI (native for testing, WASM for the web) |
+| Engine | Rust, no dependencies: bitboards with magic move generation, alpha-beta PVS search (aspiration windows; reverse futility, futility, late move and SEE pruning; history gravity; singular extensions; adaptive time management), NNUE evaluation trained on Lichess evaluations (`(768 -> 128)x2 -> 1`, incremental, SIMD; the v2 hand-crafted eval is kept for tests), UCI (native for testing, WASM for the web) |
 | Training | Python, PyTorch / bullet, CUDA |
 | Web app | TypeScript (strict), Vite, Vitest, chessground (`@lichess-org/chessground` 10), chessops |
-| Engines in the browser | Kestrel (WASM, about 140KB) for Play and optional analysis; Stockfish 19 lite (single-threaded WASM) as the default analysis engine. Both run in Web Workers behind one UCI adapter |
+| Engines in the browser | Kestrel (WASM with SIMD, about 545KB with its network) for Play and optional analysis; Stockfish 19 lite (single-threaded WASM) as the default analysis engine. Both run in Web Workers behind one UCI adapter |
 | Live data | Lichess broadcast API |
 | Hosting | Vercel (static) |
 
@@ -64,9 +64,9 @@ Everything runs in the visitor's browser: the engine is compiled to WebAssembly,
 ```
 engine/      Kestrel engine (crate kestrel-engine): board, movegen, search, eval, UCI
 web/         TypeScript web app: board, eval bar, modes
-training/    Python: data pipeline, NNUE training, WDL model
+training/    Python: NNUE export and checks, WDL model; extract/: dataset extractor; trainer/: bullet trainer (Rust)
 docs/        Architecture, ML pipeline, roadmap, research notes
-scripts/     check-all.sh, engine-match.sh (SPRT), baseline.sh, save-build.sh, hook setup and repo checks (em-dash, docs, hooks)
+scripts/     check-all.sh, engine-match.sh (SPRT), baseline.sh, save-build.sh, make-dataset.sh, datagen.sh, hook setup and repo checks (em-dash, docs, hooks)
 .githooks/   commit-msg and pre-commit hooks
 ```
 
